@@ -10,6 +10,14 @@ CXX = clang++
 CXXFLAGS = $(COMMON_FLAGS) -fobjc-arc
 LIBS = $(GCRYPT_LIBS) -framework Foundation -framework Metal
 OBJS = gpu_backend_metal.o gpg_helper.o
+METAL = xcrun -sdk macosx metal
+METALLIB = xcrun -sdk macosx metallib
+
+fingerprint_metal.air: fingerprint_metal.metal
+	$(METAL) -c -o $@ $<
+
+fingerprint_metal.metallib: fingerprint_metal.air
+	$(METALLIB) -o $@ $<
 
 gpu_backend_metal.o: gpu_backend_metal.mm gpu_backend.hpp
 	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
@@ -17,8 +25,8 @@ gpu_backend_metal.o: gpu_backend_metal.mm gpu_backend.hpp
 gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
 	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
 
-gpg-fingerprint-filter-gpu: main.cpp $(OBJS)
-	$(CXX) -o $@ $(CXXFLAGS) $(INC) $^ $(LIBS)
+gpg-fingerprint-filter-gpu: main.cpp $(OBJS) fingerprint_metal.metallib
+	$(CXX) -o $@ $(CXXFLAGS) $(INC) main.cpp $(OBJS) $(LIBS)
 else
 NVCC = nvcc
 NVCCFLAGS = $(COMMON_FLAGS) --compiler-options -Wall,-Wextra
@@ -49,4 +57,4 @@ endif
 all: gpg-fingerprint-filter-gpu
 
 clean:
-	$(RM) $(OBJS) gpg-fingerprint-filter-gpu
+	$(RM) $(OBJS) gpg-fingerprint-filter-gpu fingerprint_metal.air fingerprint_metal.metallib

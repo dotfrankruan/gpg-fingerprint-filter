@@ -9,6 +9,8 @@ class MetalManager final : public GpuBackend {
 private:
     id<MTLDevice> device_;
     id<MTLCommandQueue> command_queue_;
+    id<MTLLibrary> library_;
+    id<MTLComputePipelineState> pipeline_;
     std::string device_name_;
     std::string pattern_;
 
@@ -25,6 +27,24 @@ public:
         command_queue_ = [device_ newCommandQueue];
         if (command_queue_ == nil)
             throw std::runtime_error("failed to create a Metal command queue");
+
+        NSError *error = nil;
+        NSURL *library_url = [NSURL fileURLWithPath:@"fingerprint_metal.metallib"];
+        library_ = [device_ newLibraryWithURL:library_url error:&error];
+        if (library_ == nil)
+            throw std::runtime_error(
+                "failed to load fingerprint_metal.metallib: " +
+                std::string([[error localizedDescription] UTF8String]));
+
+        id<MTLFunction> function = [library_ newFunctionWithName:@"fingerprint_search"];
+        if (function == nil)
+            throw std::runtime_error("fingerprint_search is missing from Metal library");
+
+        pipeline_ = [device_ newComputePipelineStateWithFunction:function error:&error];
+        if (pipeline_ == nil)
+            throw std::runtime_error(
+                "failed to create Metal compute pipeline: " +
+                std::string([[error localizedDescription] UTF8String]));
 
         device_name_ = [[device_ name] UTF8String];
     }
