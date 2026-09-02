@@ -1,0 +1,123 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  metal:
+    name: Metal (Apple Silicon)
+    runs-on: macos-15
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Verify Apple Silicon runner
+        run: test "$(uname -m)" = arm64
+
+      - name: Install dependencies
+        run: brew install libgcrypt pkg-config
+
+      - name: Install Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Build Metal backend
+        run: make
+
+      # --help exits before creating a Metal device, so this remains useful on
+      # hosted runners that do not expose GPU execution to jobs.
+      - name: Smoke test command line
+        run: ./gpg-fingerprint-filter-gpu --help
+
+      - name: Package Apple Silicon build
+        run: |
+          tar -czf gpg-fingerprint-filter-gpu-macos-arm64.tar.gz \
+            gpg-fingerprint-filter-gpu fingerprint_metal.metallib
+
+      - name: Upload Apple Silicon build
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpg-fingerprint-filter-gpu-macos-arm64
+          path: gpg-fingerprint-filter-gpu-macos-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  cuda:
+    name: CUDA compile check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: nvidia/cuda:12.8.1-devel-ubuntu24.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      # The hosted runner has no NVIDIA driver. The toolkit's stub library is
+      # sufficient for linking this compile-only check.
+      LIBRARY_PATH: /usr/local/cuda/lib64/stubs:/usr/local/cuda/lib64
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends file libgcrypt20-dev pkg-config
+
+      - name: Build CUDA backend
+        run: make
+
+      # Do not execute the binary here: GitHub-hosted runners do not provide an
+      # NVIDIA GPU. Runtime correctness is covered on real M5 and T4 hardware.
+      - name: Inspect linked binary
+        run: file gpg-fingerprint-filter-gpu
+
+      - name: Package Linux build
+        run: |
+          install -m 755 gpg-fingerprint-filter-gpu \
+            gpg-fingerprint-filter-gpu-linux-x86_64
+
+      - name: Upload Linux build
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpg-fingerprint-filter-gpu-linux-x86_64
+          path: gpg-fingerprint-filter-gpu-linux-x86_64
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish tagged release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - metal
+      - cuda
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download packaged builds
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            release-assets/gpg-fingerprint-filter-gpu-linux-x86_64 \
+            release-assets/gpg-fingerprint-filter-gpu-macos-arm64.tar.gz \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --generate-notes
