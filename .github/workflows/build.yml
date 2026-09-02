@@ -36,6 +36,9 @@ jobs:
       - name: Smoke test command line
         run: ./gpg-fingerprint-filter-gpu --help
 
+      - name: Inspect Metal device
+        run: ./gpg-fingerprint-filter-gpu --device-info
+
       - name: Package Apple Silicon build
         run: |
           tar -czf gpg-fingerprint-filter-gpu-macos-arm64.tar.gz \
