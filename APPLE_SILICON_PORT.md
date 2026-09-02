@@ -27,7 +27,7 @@ Metal compute implementation of SHA-1 and pattern matching.
 - [x] Introduce a platform-neutral GPU backend interface.
 - [x] Add Metal device and command-queue initialization.
 - [x] Port SHA-1 and fingerprint matching to Metal compute kernels.
-- [ ] Connect timestamp dispatch and result readback.
+- [x] Connect timestamp dispatch and result readback.
 - [ ] Compare Metal results with a CPU SHA-1 reference.
 - [ ] Benchmark and tune dispatch/threadgroup choices on Apple M5.
 - [ ] Document Apple Silicon build and usage.
