@@ -16,6 +16,7 @@ public:
     virtual void load_patterns(const std::string &input) = 0;
     virtual void test_key(const std::vector<u8> &key) = 0;
     virtual u32 get_result_time() const = 0;
+    virtual std::string device_name() const = 0;
 };
 
 std::unique_ptr<GpuBackend> make_gpu_backend(

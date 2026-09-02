@@ -105,7 +105,7 @@ void print_help(std::map<std::string, std::string> arg_map) {
            "Max key timestamp offset in seconds [default: %s]\n",
            arg_map["time-offset"].c_str());
     printf("  -w, --thread-per-block <N>  "
-           "Number of CUDA threads per block [default: %s]\n",
+           "GPU threads per block/threadgroup [default: %s]\n",
            arg_map["thread-per-block"].c_str());
     printf("  -j, --gpg-thread <N>        "
            "Number of threads to generate keys [default: %s]\n",
@@ -113,6 +113,8 @@ void print_help(std::map<std::string, std::string> arg_map) {
     printf("  -m, --batch-mode <Y/N>      "
            "Continue to generate keys even if a match is found [default: %s]\n",
            "N");
+    printf("      --device-info           "
+           "Initialize the GPU backend and print the selected device\n");
     printf("  -h, --help\n");
 }
 
@@ -146,6 +148,17 @@ int main(int argc, char* argv[]) {
         if (arg == "-h" || arg == "--help") {
             print_help(arg_map_default);
             return 0;
+        }
+
+        if (arg == "--device-info") {
+            try {
+                auto backend = make_gpu_backend(1, 1, time(NULL));
+                printf("GPU device: %s\n", backend->device_name().c_str());
+                return 0;
+            } catch (const std::runtime_error &e) {
+                std::cerr << e.what() << std::endl;
+                return EXIT_FAILURE;
+            }
         }
 
         if (next_key != "") {

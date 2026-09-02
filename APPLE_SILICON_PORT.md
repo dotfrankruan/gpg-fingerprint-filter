@@ -24,8 +24,8 @@ Metal compute implementation of SHA-1 and pattern matching.
 
 ## Milestones
 
-- [ ] Introduce a platform-neutral GPU backend interface.
-- [ ] Add Metal device and command-queue initialization.
+- [x] Introduce a platform-neutral GPU backend interface.
+- [x] Add Metal device and command-queue initialization.
 - [ ] Port SHA-1 and fingerprint matching to Metal compute kernels.
 - [ ] Connect timestamp dispatch and result readback.
 - [ ] Compare Metal results with a CPU SHA-1 reference.

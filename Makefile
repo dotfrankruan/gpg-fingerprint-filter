@@ -1,29 +1,52 @@
+UNAME_S := $(shell uname -s)
+.DEFAULT_GOAL := all
+
+COMMON_FLAGS = -O3 -std=c++14 -Wall -Wextra
+INC = $(shell pkg-config --cflags libgcrypt)
+GCRYPT_LIBS = $(shell pkg-config --libs libgcrypt)
+
+ifeq ($(UNAME_S),Darwin)
+CXX = clang++
+CXXFLAGS = $(COMMON_FLAGS) -fobjc-arc
+LIBS = $(GCRYPT_LIBS) -framework Foundation -framework Metal
+OBJS = gpu_backend_metal.o gpg_helper.o
+
+gpu_backend_metal.o: gpu_backend_metal.mm gpu_backend.hpp
+	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
+
+gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
+	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
+
+gpg-fingerprint-filter-gpu: main.cpp $(OBJS)
+	$(CXX) -o $@ $(CXXFLAGS) $(INC) $^ $(LIBS)
+else
 NVCC = nvcc
-NVCCFLAGS += -O3 -std=c++14 --compiler-options -Wall,-Wextra
-INC = `pkg-config --cflags libgcrypt`
-LIBS = `pkg-config --libs libgcrypt` -lgcrypt -lnvrtc -lcuda
+NVCCFLAGS = $(COMMON_FLAGS) --compiler-options -Wall,-Wextra
+LIBS = $(GCRYPT_LIBS) -lnvrtc -lcuda
+OBJS = gpu_backend_cuda.o key_test.o key_test_sha1.o key_test_pattern.o gpg_helper.o
+
+gpu_backend_cuda.o: gpu_backend_cuda.cpp gpu_backend.hpp key_test.hpp
+	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
+
+key_test_sha1.o: key_test_sha1.cu key_test.hpp
+	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
+
+key_test_pattern.o: key_test_pattern.cpp key_test.hpp
+	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
+
+key_test.o: key_test.cpp key_test.hpp
+	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
+
+gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
+	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
+
+gpg-fingerprint-filter-gpu: main.cpp $(OBJS)
+	$(NVCC) -o $@ $(NVCCFLAGS) $(INC) $^ $(LIBS)
+endif
 
 .PHONY: all clean
 
 all: gpg-fingerprint-filter-gpu
 
-key_test_sha1.o: key_test_sha1.cu
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $^
-
-key_test_pattern.o: key_test_pattern.cpp
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $^
-
-key_test.o: key_test.cpp
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $^
-
-gpu_backend_cuda.o: gpu_backend_cuda.cpp
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $^
-
-gpg_helper.o: gpg_helper.cpp
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $^
-
-gpg-fingerprint-filter-gpu: main.cpp gpu_backend_cuda.o key_test.o key_test_sha1.o key_test_pattern.o gpg_helper.o
-	$(NVCC) -o $@ $(NVCCFLAGS) $(LIBS) $(INC) $^
-
 clean:
-	-rm -f *.o gpg-fingerprint-filter-gpu
+	$(RM) $(OBJS) gpg-fingerprint-filter-gpu

@@ -52,3 +52,9 @@ u32 CudaManager::get_result_time() const {
 
     return offset == UINT32_MAX ? UINT32_MAX : key_time0 - offset;
 }
+
+std::string CudaManager::device_name() const {
+    char name[256] = {};
+    CU_CALL(cuDeviceGetName, name, sizeof(name), cu_device);
+    return name;
+}

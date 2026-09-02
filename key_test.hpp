@@ -42,6 +42,7 @@ public:
     void load_patterns(const std::string &input) override;
     void test_key(const std::vector<u8> &key) override;
     u32 get_result_time() const override;
+    std::string device_name() const override;
 };
 
 const char *cuGetErrorName_wrapper(CUresult);
