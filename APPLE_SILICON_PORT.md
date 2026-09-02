@@ -58,3 +58,15 @@ used 67,108,864 candidates per dispatch and three measured iterations:
 The macOS default is 256 threads per threadgroup. It stays within 1% of the
 best result for each packet size in the confirmation run. The CUDA default
 remains 512 threads per block.
+
+## Final Verification
+
+- Apple M5: clean build and deterministic CPU/Metal SHA-1 comparison passed
+  for a 137-byte, three-block packet at expected offset 173.
+- Apple M5: an `x{2}` end-to-end search generated an Ed25519 secret key at
+  timestamp 1699999969; GnuPG parsed it and reported key ID
+  `D3F3B97475E46D99`, whose final two hexadecimal digits satisfy the pattern.
+- NVIDIA Tesla T4: CUDA 12.8 built the preserved CUDA/NVRTC backend, selected
+  `Tesla T4`, searched 1,024 candidates, generated an Ed25519 secret key, and
+  produced a creation timestamp inside the requested candidate range. GnuPG
+  parsed the generated packet successfully.
