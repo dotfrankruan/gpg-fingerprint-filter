@@ -30,7 +30,7 @@ Metal compute implementation of SHA-1 and pattern matching.
 - [x] Connect timestamp dispatch and result readback.
 - [x] Compare Metal results with a CPU SHA-1 reference.
 - [x] Benchmark and tune dispatch/threadgroup choices on Apple M5.
-- [ ] Document Apple Silicon build and usage.
+- [x] Document Apple Silicon build and usage.
 
 ## Initial M5 Benchmark
 

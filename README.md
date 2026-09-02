@@ -2,21 +2,86 @@
 
 Generate an OpenPGP key whose fingerprint matches a specific pattern.
 
-Get your lucky key! CUDA powered, so fast!
+The project supports NVIDIA CUDA on Linux and Metal compute on Apple Silicon.
+
+### Apple Silicon / Metal
+
+Requirements:
+
+- An Apple Silicon Mac with Metal support
+- Xcode command-line tools and the Metal Toolchain
+- `pkg-config` and `libgcrypt`
+
+Install the Homebrew dependencies and build:
+
+```sh
+brew install pkg-config libgcrypt
+xcodebuild -downloadComponent MetalToolchain
+make
+```
+
+Confirm which Metal device is selected and run the deterministic CPU/Metal
+correctness test:
+
+```sh
+./gpg-fingerprint-filter-gpu --device-info
+make test
+```
+
+Run a search. The output argument is a directory; it is created with private
+permissions if it does not already exist:
+
+```sh
+./gpg-fingerprint-filter-gpu deadbeef ./keys
+```
+
+On macOS the default threadgroup size is 256. Override it with `-w` when
+benchmarking a particular Apple GPU. The repeatable M5 benchmark is available
+as:
+
+```sh
+make benchmark
+# or choose candidates per dispatch and measured iterations
+./metal-benchmark 67108864 3
+```
+
+The executable loads `fingerprint_metal.metallib` from its own directory, so
+the program can be launched from a different working directory as long as the
+two build outputs remain together.
+
+If `metal` reports that the Metal Toolchain is missing even though Xcode is
+installed, rerun `xcodebuild -downloadComponent MetalToolchain`.
+
+### NVIDIA CUDA / Linux
+
+The original CUDA/NVRTC backend remains the default on non-macOS systems. With
+CUDA and `libgcrypt` development files installed, build with:
+
+```sh
+make
+```
+
+The command-line interface is shared by both backends.
+
+### Usage
 
 ```
 $ ./gpg-fingerprint-filter-gpu --help
   gpg-fingerprint-filter-gpu [OPTIONS] <pattern> <output>
 
   <pattern>                   Key pattern to match, for example 'X{8}|(AB){4}'
-  <output>                    Save secret key to this path
+  <output>                    Save the secret key(s) to this folder
   -a, --algorithm <ALGO>      PGP key algorithm [default: rsa]
-  -t, --time-offset <N>       Max key timestamp offset [default: 15552000]
-  -w, --thread-per-block <N>  CUDA thread number per block [default: 512]
-  -j, --gpg-thread <N>        Number of threads to generate keys [default: 12]
-  -b, --base-time <N>         Base key timestamp (0 means current time) [default: 0]
+  -b, --base-time <N>         Base key timestamp in UNIX epoch [default: now]
+  -t, --time-offset <N>       Max key timestamp offset in seconds [default: 15552000]
+  -w, --thread-per-block <N>  GPU threads per block/threadgroup
+  -j, --gpg-thread <N>        Number of threads to generate keys [default: # of CPUs]
+  -m, --batch-mode <Y/N>      Continue after a match is found [default: N]
+      --device-info           Initialize the GPU backend and print the device
   -h, --help
 ```
+
+Use `./gpg-fingerprint-filter-gpu --help` to see platform-specific defaults.
 
 ### Pattern
 

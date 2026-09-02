@@ -196,10 +196,19 @@ public:
             throw std::runtime_error("failed to create a Metal command queue");
 
         NSError *error = nil;
-        NSURL *library_url = [NSURL fileURLWithPath:@"fingerprint_metal.metallib"];
+        NSString *executable_path = [[[NSProcessInfo processInfo] arguments] firstObject];
+        if (![executable_path isAbsolutePath]) {
+            executable_path = [[[NSFileManager defaultManager] currentDirectoryPath]
+                stringByAppendingPathComponent:executable_path];
+        }
+        NSString *library_path = [[[executable_path stringByStandardizingPath]
+            stringByDeletingLastPathComponent]
+            stringByAppendingPathComponent:@"fingerprint_metal.metallib"];
+        NSURL *library_url = [NSURL fileURLWithPath:library_path];
         library_ = [device_ newLibraryWithURL:library_url error:&error];
         if (library_ == nil)
-            throw metal_error("failed to load fingerprint_metal.metallib", error);
+            throw metal_error(
+                "failed to load Metal library next to the executable", error);
 
         id<MTLFunction> function = [library_ newFunctionWithName:@"fingerprint_search"];
         if (function == nil)
