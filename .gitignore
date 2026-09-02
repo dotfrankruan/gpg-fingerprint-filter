@@ -9,3 +9,4 @@ metal-benchmark
 *.ptx
 *.air
 *.metallib
+*.swp
