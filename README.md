@@ -4,6 +4,52 @@ Generate an OpenPGP key whose fingerprint matches a specific pattern.
 
 The project supports NVIDIA CUDA on Linux and Metal compute on Apple Silicon.
 
+### Quick Start
+
+#### Apple Silicon / Metal
+
+Building locally is the recommended option on macOS. It uses the toolchain and
+Homebrew libraries installed on the target Mac and is the most reliable path
+across macOS and Apple GPU generations:
+
+```sh
+brew install pkg-config libgcrypt
+xcodebuild -downloadComponent MetalToolchain
+make
+./gpg-fingerprint-filter-gpu --device-info
+```
+
+Tagged releases also provide a prebuilt Apple Silicon archive. It contains both
+the executable and the Metal shader library. Install the runtime dependency,
+download and unpack the latest build, then create a local ad-hoc signature:
+
+```sh
+brew install libgcrypt
+curl -fLO https://github.com/dotfrankruan/gpg-fingerprint-filter/releases/latest/download/gpg-fingerprint-filter-gpu-macos-arm64.tar.gz
+tar -xzf gpg-fingerprint-filter-gpu-macos-arm64.tar.gz
+codesign --force --sign - ./gpg-fingerprint-filter-gpu
+./gpg-fingerprint-filter-gpu --device-info
+```
+
+The ad-hoc signature is created locally and does not provide Apple Developer ID
+identity or notarization. Keep `fingerprint_metal.metallib` beside the
+executable.
+
+#### NVIDIA CUDA / Linux
+
+With a compatible NVIDIA driver, CUDA 12 runtime including NVRTC, and
+`libgcrypt` installed, the tagged Linux x86-64 build can be downloaded and run
+directly:
+
+```sh
+curl -fLO https://github.com/dotfrankruan/gpg-fingerprint-filter/releases/latest/download/gpg-fingerprint-filter-gpu-linux-x86_64
+chmod +x gpg-fingerprint-filter-gpu-linux-x86_64
+./gpg-fingerprint-filter-gpu-linux-x86_64 --device-info
+```
+
+For a search, replace `--device-info` with a fingerprint pattern and output
+directory, for example `deadbeef ./keys`.
+
 ### Apple Silicon / Metal
 
 Requirements:
@@ -62,6 +108,18 @@ make
 ```
 
 The command-line interface is shared by both backends.
+
+### Continuous Integration and Releases
+
+GitHub Actions compiles the Metal backend on an Apple Silicon macOS runner and
+performs a compile/link check for the CUDA backend in NVIDIA's CUDA development
+container. GitHub-hosted runners do not provide an NVIDIA GPU, so CUDA kernels
+are not executed there. Runtime correctness and benchmarks still require real
+Apple or NVIDIA GPU hardware.
+
+Every successful workflow run stores both builds as 14-day artifacts. Pushing
+a tag whose name begins with `v`, such as `v1.0.0`, creates a GitHub Release and
+attaches both packaged builds automatically.
 
 ### Usage
 
