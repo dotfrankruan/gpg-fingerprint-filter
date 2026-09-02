@@ -28,6 +28,6 @@ Metal compute implementation of SHA-1 and pattern matching.
 - [x] Add Metal device and command-queue initialization.
 - [x] Port SHA-1 and fingerprint matching to Metal compute kernels.
 - [x] Connect timestamp dispatch and result readback.
-- [ ] Compare Metal results with a CPU SHA-1 reference.
+- [x] Compare Metal results with a CPU SHA-1 reference.
 - [ ] Benchmark and tune dispatch/threadgroup choices on Apple M5.
 - [ ] Document Apple Silicon build and usage.

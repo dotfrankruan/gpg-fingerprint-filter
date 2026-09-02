@@ -1,4 +1,5 @@
 gpg-fingerprint-filter-gpu
+metal-correctness-test
 *.o
 *.out
 *.gpg

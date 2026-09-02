@@ -27,6 +27,12 @@ gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
 
 gpg-fingerprint-filter-gpu: main.cpp $(OBJS) fingerprint_metal.metallib
 	$(CXX) -o $@ $(CXXFLAGS) $(INC) main.cpp $(OBJS) $(LIBS)
+
+metal-correctness-test: metal_correctness_test.cpp gpu_backend_metal.o fingerprint_metal.metallib
+	$(CXX) -o $@ $(CXXFLAGS) $(INC) metal_correctness_test.cpp gpu_backend_metal.o $(LIBS)
+
+test: all metal-correctness-test
+	./metal-correctness-test
 else
 NVCC = nvcc
 NVCCFLAGS = $(COMMON_FLAGS) --compiler-options -Wall,-Wextra
@@ -52,9 +58,9 @@ gpg-fingerprint-filter-gpu: main.cpp $(OBJS)
 	$(NVCC) -o $@ $(NVCCFLAGS) $(INC) $^ $(LIBS)
 endif
 
-.PHONY: all clean
+.PHONY: all clean test
 
 all: gpg-fingerprint-filter-gpu
 
 clean:
-	$(RM) $(OBJS) gpg-fingerprint-filter-gpu fingerprint_metal.air fingerprint_metal.metallib
+	$(RM) $(OBJS) gpg-fingerprint-filter-gpu metal-correctness-test fingerprint_metal.air fingerprint_metal.metallib
