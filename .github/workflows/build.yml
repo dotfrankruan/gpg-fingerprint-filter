@@ -20,16 +20,13 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Verify Apple Silicon runner
         run: test "$(uname -m)" = arm64
 
       - name: Install dependencies
         run: brew install libgcrypt pkg-config
-
-      - name: Install Metal toolchain
-        run: xcodebuild -downloadComponent MetalToolchain
 
       - name: Build Metal backend
         run: make
@@ -66,7 +63,7 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install dependencies
         run: |
