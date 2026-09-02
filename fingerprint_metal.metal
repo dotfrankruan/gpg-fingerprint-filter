@@ -24,6 +24,35 @@ static inline uint rotate_left(uint value, uint amount) {
     return (value << amount) | (value >> (32 - amount));
 }
 
+static inline uint schedule_word(thread uint words[16], uint round) {
+    uint slot = round & 15u;
+    uint word = rotate_left(
+        words[(round - 3) & 15u] ^
+        words[(round - 8) & 15u] ^
+        words[(round - 14) & 15u] ^
+        words[slot],
+        1);
+    words[slot] = word;
+    return word;
+}
+
+static inline void sha1_step(
+        uint word,
+        uint f,
+        uint k,
+        thread uint &a,
+        thread uint &b,
+        thread uint &c,
+        thread uint &d,
+        thread uint &e) {
+    uint temp = rotate_left(a, 5) + f + e + k + word;
+    e = d;
+    d = c;
+    c = rotate_left(b, 30);
+    b = a;
+    a = temp;
+}
+
 static inline void sha1_block(
         thread uint words[16],
         thread uint &h0,
@@ -37,44 +66,28 @@ static inline void sha1_block(
     uint d = h3;
     uint e = h4;
 
-    for (uint round = 0; round < 80; ++round) {
-        uint f;
-        uint k;
-        if (round < 20) {
-            f = d ^ (b & (c ^ d));
-            k = 0x5a827999u;
-        } else if (round < 40) {
-            f = b ^ c ^ d;
-            k = 0x6ed9eba1u;
-        } else if (round < 60) {
-            f = (b & c) | (b & d) | (c & d);
-            k = 0x8f1bbcdcu;
-        } else {
-            f = b ^ c ^ d;
-            k = 0xca62c1d6u;
-        }
-
-        uint word;
-        if (round < 16) {
-            word = words[round];
-        } else {
-            uint slot = round & 15u;
-            word = rotate_left(
-                words[(round - 3) & 15u] ^
-                words[(round - 8) & 15u] ^
-                words[(round - 14) & 15u] ^
-                words[slot],
-                1);
-            words[slot] = word;
-        }
-
-        uint temp = rotate_left(a, 5) + f + e + k + word;
-        e = d;
-        d = c;
-        c = rotate_left(b, 30);
-        b = a;
-        a = temp;
-    }
+    for (uint round = 0; round < 16; ++round)
+        sha1_step(
+            words[round], d ^ (b & (c ^ d)), 0x5a827999u,
+            a, b, c, d, e);
+    for (uint round = 16; round < 20; ++round)
+        sha1_step(
+            schedule_word(words, round), d ^ (b & (c ^ d)), 0x5a827999u,
+            a, b, c, d, e);
+    for (uint round = 20; round < 40; ++round)
+        sha1_step(
+            schedule_word(words, round), b ^ c ^ d, 0x6ed9eba1u,
+            a, b, c, d, e);
+    for (uint round = 40; round < 60; ++round)
+        sha1_step(
+            schedule_word(words, round),
+            (b & c) | (b & d) | (c & d),
+            0x8f1bbcdcu,
+            a, b, c, d, e);
+    for (uint round = 60; round < 80; ++round)
+        sha1_step(
+            schedule_word(words, round), b ^ c ^ d, 0xca62c1d6u,
+            a, b, c, d, e);
 
     h0 += a;
     h1 += b;

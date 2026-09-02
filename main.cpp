@@ -134,7 +134,11 @@ int main(int argc, char* argv[]) {
     arg_map_default["algorithm"] = "rsa";
     arg_map_default["base-time"] = std::to_string(time(NULL));
     arg_map_default["time-offset"] = "15552000";
+#ifdef __APPLE__
+    arg_map_default["thread-per-block"] = "256";
+#else
     arg_map_default["thread-per-block"] = "512";
+#endif
     arg_map_default["gpg-thread"] = std::to_string(
         std::max(std::thread::hardware_concurrency(), 1u));
     arg_map_default["batch-mode"] = "N";
