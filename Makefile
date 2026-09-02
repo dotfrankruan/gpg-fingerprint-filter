@@ -1,13 +1,14 @@
 UNAME_S := $(shell uname -s)
 .DEFAULT_GOAL := all
 
-COMMON_FLAGS = -O3 -std=c++14 -Wall -Wextra
+COMMON_FLAGS = -O3 -std=c++14
+WARNING_FLAGS = -Wall -Wextra
 INC = $(shell pkg-config --cflags libgcrypt)
 GCRYPT_LIBS = $(shell pkg-config --libs libgcrypt)
 
 ifeq ($(UNAME_S),Darwin)
 CXX = clang++
-CXXFLAGS = $(COMMON_FLAGS) -fobjc-arc
+CXXFLAGS = $(COMMON_FLAGS) $(WARNING_FLAGS) -fobjc-arc
 LIBS = $(GCRYPT_LIBS) -framework Foundation -framework Metal
 OBJS = gpu_backend_metal.o gpg_helper.o
 METAL = xcrun -sdk macosx metal
