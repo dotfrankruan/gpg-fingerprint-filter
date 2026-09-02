@@ -5,13 +5,13 @@
 #include <csignal>
 #include <cstring>
 #include <cstdint>
+#include <thread>
 
 extern "C" {
 #include <sys/stat.h>
-#include <sys/sysinfo.h>
 }
 
-#include "key_test.hpp"
+#include "gpu_backend.hpp"
 #include "gpg_helper.hpp"
 
 volatile sig_atomic_t cleanup_flag = 0;
@@ -43,8 +43,8 @@ int _main(const Config &conf) {
     const int num_block = time_offset / thread_per_block;
 
     GPGWorker key_worker(conf.gpg_thread, conf.algorithm);
-    CudaManager manager(num_block, thread_per_block, conf.base_time);
-    manager.load_patterns(conf.pattern);
+    auto manager = make_gpu_backend(num_block, thread_per_block, conf.base_time);
+    manager->load_patterns(conf.pattern);
 
     unsigned long long count = 0ULL;
     auto t0 = std::chrono::steady_clock::now();
@@ -57,8 +57,8 @@ int _main(const Config &conf) {
 
         // generate key
         auto key = key_worker.recv_key();
-        manager.test_key(key.load_fpr_hash_packet());
-        u32 result_time = manager.get_result_time();
+        manager->test_key(key.load_fpr_hash_packet());
+        u32 result_time = manager->get_result_time();
 
         if (result_time != UINT32_MAX) {
             key.set_creation_time(result_time);
@@ -133,7 +133,8 @@ int main(int argc, char* argv[]) {
     arg_map_default["base-time"] = std::to_string(time(NULL));
     arg_map_default["time-offset"] = "15552000";
     arg_map_default["thread-per-block"] = "512";
-    arg_map_default["gpg-thread"] = std::to_string(std::max(get_nprocs(), 1));
+    arg_map_default["gpg-thread"] = std::to_string(
+        std::max(std::thread::hardware_concurrency(), 1u));
     arg_map_default["batch-mode"] = "N";
 
     auto arg_map = arg_map_default;

@@ -8,13 +8,11 @@
 #include <cuda_runtime_api.h>
 
 #include "error_check.hpp"
+#include "gpu_backend.hpp"
 #define CUDA_CALL(func, args...) error_wrapper<cudaError_t>(#func, (func)(args), cudaSuccess, cudaGetErrorString)
 #define CU_CALL(func, args...) error_wrapper<CUresult>(#func, (func)(args), CUDA_SUCCESS, cuGetErrorName_wrapper)
 
-using u32 = std::uint32_t;
-using u8 = std::uint8_t;
-
-class CudaManager {
+class CudaManager final : public GpuBackend {
 private:
     u32 *h[5] = {};
     u32 key_time0 = 0;
@@ -39,11 +37,11 @@ public:
     CudaManager(const CudaManager&) = delete;
     CudaManager& operator= (const CudaManager&) = delete;
 
-    ~CudaManager();
+    ~CudaManager() override;
 
-    void load_patterns(const std::string &input);
-    void test_key(const std::vector<u8> &key);
-    u32 get_result_time() const;
+    void load_patterns(const std::string &input) override;
+    void test_key(const std::vector<u8> &key) override;
+    u32 get_result_time() const override;
 };
 
 const char *cuGetErrorName_wrapper(CUresult);

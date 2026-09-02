@@ -16,10 +16,13 @@ key_test_pattern.o: key_test_pattern.cpp
 key_test.o: key_test.cpp
 	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $^
 
+gpu_backend_cuda.o: gpu_backend_cuda.cpp
+	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $^
+
 gpg_helper.o: gpg_helper.cpp
 	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $^
 
-gpg-fingerprint-filter-gpu: main.cpp key_test.o key_test_sha1.o key_test_pattern.o gpg_helper.o
+gpg-fingerprint-filter-gpu: main.cpp gpu_backend_cuda.o key_test.o key_test_sha1.o key_test_pattern.o gpg_helper.o
 	$(NVCC) -o $@ $(NVCCFLAGS) $(LIBS) $(INC) $^
 
 clean:
