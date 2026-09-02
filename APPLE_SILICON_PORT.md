@@ -31,3 +31,16 @@ Metal compute implementation of SHA-1 and pattern matching.
 - [x] Compare Metal results with a CPU SHA-1 reference.
 - [ ] Benchmark and tune dispatch/threadgroup choices on Apple M5.
 - [ ] Document Apple Silicon build and usage.
+
+## Initial M5 Benchmark
+
+The first unoptimized benchmark used 16,777,216 candidates per dispatch and
+two measured iterations. The best observed rates were:
+
+- 53-byte packet / 1 SHA-1 block: 462.8 million candidates/second
+- 137-byte packet / 3 SHA-1 blocks: 158.8 million candidates/second
+- 275-byte packet / 5 SHA-1 blocks: 95.4 million candidates/second
+
+Threadgroup size had little effect on the one- and three-block cases. The
+one-block result varied by less than 2% across 64, 128, 256, 512, and 1024
+threads, so SHA-1 instruction throughput is the current optimization target.
