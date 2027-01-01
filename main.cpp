@@ -91,6 +91,9 @@ int _main(const Config &conf) {
         std::chrono::duration<double> elapsed = t1 - t0;
         count += num_block * thread_per_block;
         printf("\rSpeed: %.4lf hashes / sec", count / elapsed.count());
+        // The line ends in \r, not \n, so stdout would otherwise hold it
+        // back until its buffer fills.
+        fflush(stdout);
     }
 
     key_worker.shutdown();
