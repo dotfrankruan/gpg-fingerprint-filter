@@ -178,6 +178,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # GPU test and benchmark programs, so they can be run on NVIDIA
+      # hardware without a CUDA toolkit. Not part of releases.
+      - name: Upload CUDA test tools
+        uses: actions/upload-artifact@v4
+        with:
+          name: cuda-test-tools-linux-x86_64
+          path: |
+            cuda-correctness-test
+            cuda-benchmark
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     name: Publish tagged release
     if: startsWith(github.ref, 'refs/tags/v')
