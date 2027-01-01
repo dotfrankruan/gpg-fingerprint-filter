@@ -2,7 +2,7 @@
 #import <Metal/Metal.h>
 
 #include "gpu_backend.hpp"
-#include "sha256_block.hpp"
+#include "hash_schedule.hpp"
 
 #include <algorithm>
 #include <cctype>

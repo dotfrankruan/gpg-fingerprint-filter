@@ -20,7 +20,7 @@ fingerprint_metal.air: fingerprint_metal.metal
 fingerprint_metal.metallib: fingerprint_metal.air
 	$(METALLIB) -o $@ $<
 
-gpu_backend_metal.o: gpu_backend_metal.mm gpu_backend.hpp sha256_block.hpp
+gpu_backend_metal.o: gpu_backend_metal.mm gpu_backend.hpp hash_schedule.hpp
 	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
 
 gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
@@ -52,18 +52,19 @@ else
 NVRTC_LIBS = -lnvrtc
 endif
 LIBS = $(GCRYPT_LIBS) $(NVRTC_LIBS) -lcuda
-OBJS = gpu_backend_cuda.o key_test.o key_test_sha1.o key_test_pattern.o gpg_helper.o
+OBJS = gpu_backend_cuda.o key_test.o key_test_pattern.o cuda_kernel_source.o gpg_helper.o
+CUDA_HEADERS = key_test.hpp gpu_backend.hpp cuda_kernel_source.hpp error_check.hpp
 
-gpu_backend_cuda.o: gpu_backend_cuda.cpp gpu_backend.hpp key_test.hpp
+gpu_backend_cuda.o: gpu_backend_cuda.cpp $(CUDA_HEADERS)
 	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
 
-key_test_sha1.o: key_test_sha1.cu key_test.hpp gpu_backend.hpp sha256_block.hpp
+key_test_pattern.o: key_test_pattern.cpp $(CUDA_HEADERS)
 	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
 
-key_test_pattern.o: key_test_pattern.cpp key_test.hpp gpu_backend.hpp
+key_test.o: key_test.cpp $(CUDA_HEADERS)
 	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
 
-key_test.o: key_test.cpp key_test.hpp gpu_backend.hpp
+cuda_kernel_source.o: cuda_kernel_source.cpp cuda_kernel_source.hpp cuda_search_kernel.inc hash_schedule.hpp gpu_backend.hpp
 	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
 
 gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
@@ -72,15 +73,42 @@ gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
 gpg-fingerprint-filter-gpu: main.cpp $(OBJS)
 	$(NVCC) -o $@ $(NVCCFLAGS) $(INC) $^ $(LIBS)
 
+# GPU tests and benchmark; they need an NVIDIA GPU to run.
+cuda-correctness-test: tests/cuda_correctness_test.cpp $(OBJS)
+	$(NVCC) -o $@ $(NVCCFLAGS) $(INC) -Itests -I. $^ $(LIBS)
+
+cuda-benchmark: cuda_benchmark.cpp $(OBJS)
+	$(NVCC) -o $@ $(NVCCFLAGS) $(INC) $^ $(LIBS)
+
+# NVRTC resource usage of the search kernel per GPU architecture (no GPU).
+cuda-kernel-report: tools/cuda_kernel_report.cpp cuda_kernel_source.o
+	$(NVCC) -o $@ $(NVCCFLAGS) -I. $^ $(NVRTC_LIBS)
+
+# Runs the search kernel as plain C++ against a CPU reference (no GPU).
+host-test: cuda_search_kernel.inc
+	CXX="$(CXX)" INC="$(INC)" GCRYPT_LIBS="$(GCRYPT_LIBS)" tests/run_cuda_host_tests.sh build-host-tests
+
+test: host-test cuda-correctness-test
+	./cuda-correctness-test
+
+benchmark: cuda-benchmark
+	./cuda-benchmark
+
 # Compiles a pattern-check style kernel with NVRTC. Needs no GPU or driver,
 # so it checks the NVRTC linkage on build machines.
 nvrtc-smoke-test: nvrtc_smoke_test.cpp
 	$(NVCC) -o $@ $(NVCCFLAGS) $< $(NVRTC_LIBS)
 endif
 
-.PHONY: all benchmark clean test
+.PHONY: all benchmark clean test host-test
+
+# The CUDA kernel source, embedded into the program as a string literal.
+cuda_search_kernel.inc: cuda_search_kernel.cuh
+	{ printf 'R"FPR_CUDA_SRC('; cat $<; printf ')FPR_CUDA_SRC"\n'; } > $@
 
 all: gpg-fingerprint-filter-gpu
 
 clean:
 	$(RM) $(OBJS) gpg-fingerprint-filter-gpu metal-correctness-test metal-benchmark nvrtc-smoke-test fingerprint_metal.air fingerprint_metal.metallib
+	$(RM) cuda-correctness-test cuda-benchmark cuda-kernel-report cuda_search_kernel.inc
+	$(RM) -r build-host-tests

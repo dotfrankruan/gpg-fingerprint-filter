@@ -11,3 +11,9 @@ nvrtc-smoke-test
 *.air
 *.metallib
 *.swp
+cuda_search_kernel.inc
+build-host-tests/
+cuda-correctness-test
+cuda-benchmark
+cuda-kernel-report
+build-cubin/

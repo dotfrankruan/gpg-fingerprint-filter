@@ -1,203 +1,102 @@
-#include "key_test.hpp"
+// NVRTC compilation of the fused search kernel (cuda_search_kernel.cuh).
 
-#include <map>
-#include <memory>
-#include <sstream>
+#include "key_test.hpp"
+#include "cuda_kernel_source.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <vector>
 
 #include <nvrtc.h>
 #define NVRTC_CALL(func, args...) error_wrapper<nvrtcResult>(#func, (func)(args), NVRTC_SUCCESS, nvrtcGetErrorString)
 
-// DIGITS is the fingerprint length in hex digits (40 or 64).
-static std::string compile_single_pattern(const std::string &pattern, int digits) {
-    std::vector<int> tmp_out;
-    std::map<char, int> symbol_map;
+namespace {
 
-    int bra = -1, ket = -1;
-    const char *p;
+// Choose what NVRTC generates for a device of compute capability CC
+// (major * 10 + minor). If NVRTC knows the exact architecture, compile to a
+// cubin (native SASS): it loads without the driver's PTX JIT, so it also
+// works with drivers older than the NVRTC version. Otherwise emit PTX for
+// the newest architecture NVRTC supports below CC and let the driver JIT it.
+struct CompileTarget {
+    std::string option;
+    bool cubin;
+};
 
-    for (char i = '0'; i <= '9'; i++)
-        symbol_map[i] = (i - '0') - 100;
+CompileTarget choose_target(int cc) {
+    int count = 0;
+    NVRTC_CALL(nvrtcGetNumSupportedArchs, &count);
+    std::vector<int> archs(count);
+    NVRTC_CALL(nvrtcGetSupportedArchs, archs.data());
 
-    for (char i = 'A'; i <= 'F'; i++)
-        symbol_map[i] = (i - 'A' + 10) - 100;
+    if (std::find(archs.begin(), archs.end(), cc) != archs.end())
+        return { "-arch=sm_" + std::to_string(cc), true };
 
-    for (p = pattern.c_str(); *p; p++) {
-        switch (*p) {
-            case '(': {
-                if (bra == -1)
-                    bra = tmp_out.size();
-                else
-                    return "";
-
-                break;
-            };
-            case ')': {
-                if (bra != -1)
-                    ket = tmp_out.size();
-                else
-                    return "";
-
-                break;
-            }
-            case '{': {
-                unsigned long num = strtoul(++p, (char**)&p, 10);
-
-                if (*p != '}' || num == 0)
-                    return "";
-
-                int i0, i1;
-                if (ket == -1) {
-                    i0 = tmp_out.size() - 1;
-                    i1 = tmp_out.size();
-                } else {
-                    i0 = bra;
-                    i1 = ket;
-                    bra = ket = -1;
-                }
-
-                for (unsigned long i = 0; i < num - 1; i++)
-                    for (int j = i0; j < i1; j++)
-                        tmp_out.push_back(tmp_out[j]);
-
-                break;
-            }
-            default: {
-                if (isdigit(*p) || isalpha(*p)) {
-                    char symbol = toupper(*p);
-
-                    if (symbol_map.count(symbol) == 0)
-                        symbol_map[symbol] = tmp_out.size();
-
-                    tmp_out.push_back(symbol_map[symbol]);
-                } else
-                    return "";
-
-                if (ket != -1)
-                    bra = ket = -1;
-            }
-        };
-    }
-
-    int offset = digits - static_cast<int>(tmp_out.size());
-    if ((offset < 0) || (bra != -1 && ket == -1))
-        return "";
-
-    std::stringstream ss;
-    for (auto i = 0u; i < tmp_out.size(); i++) {
-        auto item = tmp_out[i];
-
-        if (item != static_cast<int>(i)) {
-            ss << "w[" << i + offset << "] == ";
-
-            if (item < 0)
-                ss << tmp_out[i] + 100;
-            else
-                ss << "w[" << item + offset << "]";
-
-            ss << " && ";
-        }
-    }
-
-    std::string ret = ss.str();
-
-    if (ret == "")
-        return "1";
-    else
-        return ret.substr(0, ret.size() - 4);
+    int best = -1;
+    for (int arch: archs)
+        if (arch <= cc)
+            best = std::max(best, arch);
+    if (best < 0)
+        throw std::runtime_error(
+            "this GPU (compute capability " + std::to_string(cc / 10) + "." +
+            std::to_string(cc % 10) + ") is older than NVRTC supports");
+    return { "-arch=compute_" + std::to_string(best), false };
 }
 
-// N_WORDS is the number of 32-bit hash state words (5 for SHA-1, 8 for SHA-256).
-static std::string compile_patterns(const std::string &input, int n_words) {
-    std::stringstream ss;
-    std::string::size_type pos;
-    std::string buffer = input + "|";
-
-    ss << "\
-typedef unsigned int u32; \n\
-extern \"C\" __global__ \n\
-void pattern_check(u32 *result";
-    for (int i = 0; i < n_words; i++)
-        ss << ", const u32* __restrict__ h" << i;
-
-    ss << ") {\n\
-  size_t index = blockIdx.x * blockDim.x + threadIdx.x; \n\
-  u32 tmp; \n\
-  unsigned char w[" << n_words * 8 << "]; \n";
-
-    for (int i = 0; i < n_words; i++) {
-        ss << "  tmp = h" << i << "[index];\n";
-        for (int j = 0; j < 7; j++) {
-            ss << "  w[" << i * 8 + j << "] = "
-               << "(tmp >> " << (7 - j) * 4 << ") & 0x0F;\n";
-        }
-        ss << "  w[" << i * 8 + 7 << "] = tmp & 0x0F;\n";
-    }
-
-    ss << "  if (";
-
-    while ((pos = buffer.find("|")) != std::string::npos) {
-        auto pattern = buffer.substr(0, pos);
-        auto code = compile_single_pattern(pattern, n_words * 8);
-
-        if (code == "")
-            return "";
-
-        ss << "(" << code << ") || ";
-        buffer.erase(0, pos + 1);
-    }
-
-    ss.seekp(-4, std::ios_base::end);
-    ss << ") *result = index;\n}\n";
-
-    return ss.str();
-}
+}  // namespace
 
 void CudaManager::load_patterns(const std::string &input) {
-    auto cuda_src = compile_patterns(input, n_hash_words_);
+    if (cu_module != nullptr)
+        throw std::runtime_error("fingerprint patterns are already loaded");
 
-    nvrtcProgram prog;
-    NVRTC_CALL(nvrtcCreateProgram, &prog, cuda_src.c_str(), NULL, 0, NULL, NULL);
+    const std::string cuda_src = cuda_search_kernel_source(input, kind_);
 
     int dev_major, dev_minor;
     CU_CALL(cuDeviceGetAttribute, &dev_major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, cu_device);
     CU_CALL(cuDeviceGetAttribute, &dev_minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, cu_device);
+    CompileTarget target = choose_target(dev_major * 10 + dev_minor);
+    compile_target_ = target.option.substr(6);
 
-    std::string arch = "-arch=compute_";
-    arch += std::to_string(dev_major);
-    arch += std::to_string(dev_minor);
+    nvrtcProgram prog;
+    NVRTC_CALL(nvrtcCreateProgram, &prog, cuda_src.c_str(), "fingerprint_search.cu", 0, NULL, NULL);
 
+    std::vector<char> image;
+    std::string key_table_name;
     try {
-        const char *opts[] = { arch.c_str() };
-        NVRTC_CALL(nvrtcCompileProgram, prog, 1, opts);
-    } catch (const std::runtime_error &e) {
-        size_t log_size;
-        NVRTC_CALL(nvrtcGetProgramLogSize, prog, &log_size);
-        auto log = std::vector<char>(log_size);
-        NVRTC_CALL(nvrtcGetProgramLog, prog, log.data());
-        fprintf(stderr, "nvrtcCompileProgram failed:\n%s\n", log.data());
+        NVRTC_CALL(nvrtcAddNameExpression, prog, "&fpr_key");
+        const char *opts[] = { target.option.c_str(), "-std=c++14" };
+        nvrtcResult res = nvrtcCompileProgram(prog, 2, opts);
+        if (res != NVRTC_SUCCESS) {
+            size_t log_size = 0;
+            nvrtcGetProgramLogSize(prog, &log_size);
+            std::vector<char> log(log_size + 1);
+            nvrtcGetProgramLog(prog, log.data());
+            fprintf(stderr, "nvrtcCompileProgram failed:\n%s\n", log.data());
+            throw std::runtime_error(
+                std::string("nvrtcCompileProgram failed: ") + nvrtcGetErrorString(res));
+        }
+        const char *lowered = nullptr;
+        NVRTC_CALL(nvrtcGetLoweredName, prog, "&fpr_key", &lowered);
+        key_table_name = lowered;
+
+        size_t size = 0;
+        if (target.cubin) {
+            NVRTC_CALL(nvrtcGetCUBINSize, prog, &size);
+            image.resize(size);
+            NVRTC_CALL(nvrtcGetCUBIN, prog, image.data());
+        } else {
+            NVRTC_CALL(nvrtcGetPTXSize, prog, &size);
+            image.resize(size);
+            NVRTC_CALL(nvrtcGetPTX, prog, image.data());
+        }
+    } catch (...) {
+        nvrtcDestroyProgram(&prog);
         throw;
     }
-
-    size_t ptx_size;
-    nvrtcGetPTXSize(prog, &ptx_size);
-
-    auto ptx = std::vector<char>(ptx_size);
-    NVRTC_CALL(nvrtcGetPTX, prog, ptx.data());
-
     NVRTC_CALL(nvrtcDestroyProgram, &prog);
 
-    CU_CALL(cuModuleLoadData, &cu_module, ptx.data());
-    CU_CALL(cuModuleGetFunction, &cu_kernel, cu_module, "pattern_check");
-
-    CU_CALL(cuMemAlloc, &cu_result, sizeof(uint32_t));
-    CU_CALL(cuMemsetD32, cu_result, UINT32_MAX, 1);
-};
-
-void CudaManager::gpu_pattern_check() {
-    void *args[] = {&cu_result, h + 0, h + 1, h + 2, h + 3, h + 4, h + 5, h + 6, h + 7};
-    CU_CALL(cuLaunchKernel,
-            cu_kernel,
-            n_block_, 1, 1,
-            thread_per_block_, 1, 1,
-            0, 0, args, 0);
+    CU_CALL(cuModuleLoadData, &cu_module, image.data());
+    CU_CALL(cuModuleGetFunction, &kernel_single_, cu_module, "fingerprint_search_single");
+    CU_CALL(cuModuleGetFunction, &kernel_multi_, cu_module, "fingerprint_search");
+    CU_CALL(cuModuleGetGlobal, &key_table_, &key_table_bytes_, cu_module, key_table_name.c_str());
+    CU_CALL(cuMemAllocHost, reinterpret_cast<void **>(&host_key_), key_table_bytes_);
 }

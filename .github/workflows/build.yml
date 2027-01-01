@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container:
-      image: nvidia/cuda:12.8.1-devel-ubuntu24.04
+      image: nvidia/cuda:12.9.1-devel-ubuntu24.04
     env:
       DEBIAN_FRONTEND: noninteractive
       # The hosted runner has no NVIDIA driver. The toolkit's stub library is
@@ -111,7 +111,8 @@ jobs:
         run: |
           make STATIC_NVRTC=1 \
             GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)" \
-            gpg-fingerprint-filter-gpu nvrtc-smoke-test
+            gpg-fingerprint-filter-gpu nvrtc-smoke-test cuda-kernel-report \
+            cuda-correctness-test cuda-benchmark
 
       - name: Check libgcrypt and NVRTC are linked statically
         run: |
@@ -126,8 +127,25 @@ jobs:
       - name: NVRTC smoke test
         run: ./nvrtc-smoke-test
 
+      # The fused search kernel, compiled as plain C++, against libgcrypt and
+      # a std::regex pattern reference.
+      - name: CUDA kernel host test
+        env:
+          PKG_CONFIG_PATH: /opt/gcrypt/lib/pkgconfig
+        run: make host-test GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)"
+
+      # Compile the kernel with NVRTC for Turing to Blackwell and fail on any
+      # register spill or stack use.
+      - name: CUDA kernel resource report
+        run: |
+          ./cuda-kernel-report deadbeef | tee kernel-report.txt
+          if grep -E "[1-9][0-9]* bytes (spill|stack)" kernel-report.txt; then
+            echo "the search kernel spills registers or uses a stack frame" >&2
+            exit 1
+          fi
+
       # Do not execute the binary here: GitHub-hosted runners do not provide an
-      # NVIDIA GPU. Runtime correctness is covered on real M5 and T4 hardware.
+      # NVIDIA GPU. On NVIDIA hardware, `make test` runs cuda-correctness-test.
       - name: Inspect linked binary
         run: file gpg-fingerprint-filter-gpu
 
