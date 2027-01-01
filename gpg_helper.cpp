@@ -26,6 +26,55 @@ static std::vector<uint8_t> load_key_param(const sexp_ptr &key, char name) {
     return ret;
 }
 
+#if GCRYPT_VERSION_NUMBER >= 0x010c00
+static void wipe_buffer(std::vector<uint8_t> &buf) {
+    volatile uint8_t *p = buf.data();
+    for (size_t i = 0; i < buf.size(); i++)
+        p[i] = 0;
+}
+#endif
+
+// ML-KEM-768+X25519 (RFC 9980, algorithm 35). Both components are stored as
+// fixed-length octet strings without MPI length headers: the public key is
+// X25519 public (32) || ML-KEM-768 public (1184), the secret key is
+// X25519 secret (32) || ML-KEM seed d||z (64).
+static void generate_mlkem768_x25519(
+        std::vector<std::vector<uint8_t>> &public_params,
+        std::vector<std::vector<uint8_t>> &private_params) {
+#if GCRYPT_VERSION_NUMBER >= 0x010c00
+    std::vector<uint8_t> x25519_pub(GCRY_KEM_ECC_X25519_PUBKEY_LEN);
+    std::vector<uint8_t> x25519_sec(GCRY_KEM_ECC_X25519_SECKEY_LEN);
+    GCRY_CALL(gcry_kem_keypair, GCRY_KEM_RAW_X25519,
+              x25519_pub.data(), x25519_pub.size(),
+              x25519_sec.data(), x25519_sec.size());
+
+    // RFC 9980 stores the ML-KEM secret key in seed format, so pick the
+    // seed here and let libgcrypt expand it.
+    std::vector<uint8_t> mlkem_seed(2 * GCRY_KEM_MLKEM_RANDOM_LEN);
+    gcry_randomize(mlkem_seed.data(), mlkem_seed.size(), GCRY_VERY_STRONG_RANDOM);
+
+    std::vector<uint8_t> mlkem_pub(GCRY_KEM_MLKEM768_PUBKEY_LEN);
+    std::vector<uint8_t> mlkem_expanded(GCRY_KEM_MLKEM768_SECKEY_LEN);
+    GCRY_CALL(gcry_kem_genkey, GCRY_KEM_MLKEM768,
+              mlkem_pub.data(), mlkem_pub.size(),
+              mlkem_expanded.data(), mlkem_expanded.size(),
+              mlkem_seed.data(), mlkem_seed.size());
+    // Only the seed is kept.
+    wipe_buffer(mlkem_expanded);
+
+    public_params.push_back(std::move(x25519_pub));
+    public_params.push_back(std::move(mlkem_pub));
+    private_params.push_back(std::move(x25519_sec));
+    private_params.push_back(std::move(mlkem_seed));
+#else
+    (void)public_params;
+    (void)private_params;
+    throw std::runtime_error(
+        "mlkem768x25519 requires libgcrypt >= 1.12.0 at build time (found "
+        GCRYPT_VERSION ")");
+#endif
+}
+
 GPGKey::GPGKey(const std::string &algorithm) {
     std::string s_expr;
     std::vector<uint8_t> curve_oid;
@@ -62,8 +111,17 @@ GPGKey::GPGKey(const std::string &algorithm) {
         s_expr = "(genkey(ecc(curve Curve25519)(flags djb-tweak comp)))";
         curve_oid = { 0x0a, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x97, 0x55, 0x01, 0x05, 0x01 };
         pk_algo = PK_ECDH;
+    } else if (algorithm == "mlkem768x25519") {
+        pk_algo = PK_MLKEM768_X25519;
     } else {
         throw std::runtime_error("unsupported algorithm: " + algorithm);
+    }
+
+    creation_time = 0;
+
+    if (pk_algo == PK_MLKEM768_X25519) {
+        generate_mlkem768_x25519(public_params, private_params);
+        return;
     }
 
     gcry_sexp_t tmp;
@@ -99,8 +157,6 @@ GPGKey::GPGKey(const std::string &algorithm) {
 
     for (auto k: private_param_names)
         private_params.emplace_back(load_key_param(private_key, k));
-
-    creation_time = 0;
 }
 
 std::vector<uint8_t> GPGKey::load_fpr_hash_packet() const {
@@ -209,6 +265,10 @@ GPGWorker::GPGWorker(size_t n_thread, const std::string &algo):
     NULLABLE_CALL(gcry_check_version, GCRYPT_VERSION);
     GCRY_CALL(gcry_control, GCRYCTL_DISABLE_SECMEM, 0);
     GCRY_CALL(gcry_control, GCRYCTL_INITIALIZATION_FINISHED, 0);
+
+    // Generate the first key on the calling thread so an unsupported
+    // algorithm is reported as an error instead of aborting a worker.
+    key_stack.emplace(algorithm);
 
     for (size_t i = 0; i < n_thread; i++) {
         threads.emplace_back([this]() {

@@ -157,6 +157,25 @@ Examples:
 - `(xy){4}` equals to regex `([0-9a-f][0-9a-f])\1{3}$`
 - `xxxxa{4}` equals to regex `([0-9a-f])\1{3}aaaa$`
 
+### ML-KEM (Post-Quantum) Keys
+
+`-a mlkem768x25519` generates a v4 ML-KEM-768+X25519 composite encryption key
+(algorithm 35 from [RFC 9980](https://www.rfc-editor.org/rfc/rfc9980)). The
+secret key file stores the X25519 secret key and the 64-byte ML-KEM seed, as
+the RFC requires.
+
+- The build needs libgcrypt 1.12.0 or newer. With an older libgcrypt the
+  program still builds, but `-a mlkem768x25519` exits with an error.
+- The key packet is about 1.2 KB, so each candidate hashes 20 SHA-1 blocks
+  instead of the 5 needed for RSA-2048. Expect a lower search speed.
+- Like cv25519, this is an encryption-only key. It has to become a subkey of
+  an existing primary key (see Merge Key below).
+- GnuPG 2.5.24 and later can import the generated file and show the expected
+  fingerprint. However, the GnuPG `addkey` "existing key" option re-encodes
+  the key material as a GnuPG v5 Kyber subkey (algorithm 8). That changes the
+  fingerprint. To keep the fingerprint you found, bind the key as a subkey
+  with a tool that supports RFC 9980 v4 keys.
+
 ### Import Key
 
 Import the generated private key:

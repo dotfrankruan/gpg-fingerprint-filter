@@ -19,6 +19,7 @@ private:
         PK_ECDH = 18,
         PK_ECDSA = 19,
         PK_EDDSA = 22,
+        PK_MLKEM768_X25519 = 35,  // RFC 9980
     };
 
     openpgp_pk_algos pk_algo;

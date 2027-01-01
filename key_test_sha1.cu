@@ -4,8 +4,7 @@
 #define LROT32(x, n) (((x)<<(n))|((x)>>(32-(n))))
 #endif
 
-// DSA, no key should be longer
-__constant__ static u32 chunk_buffer[208];
+__constant__ static u32 chunk_buffer[max_fpr_chunk_words];
 
 __forceinline__ __device__ static
 void sha1_main_loop(u32 w[16], u32 &a, u32 &b, u32 &c, u32 &d, u32 &e) {

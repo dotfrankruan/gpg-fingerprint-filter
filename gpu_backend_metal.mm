@@ -260,7 +260,7 @@ public:
             padded.push_back(0);
         for (int shift = 56; shift >= 0; shift -= 8)
             padded.push_back(static_cast<u8>(bit_length >> shift));
-        if (padded.size() > 208 * sizeof(u32))
+        if (padded.size() > max_fpr_chunk_words * sizeof(u32))
             throw std::runtime_error("OpenPGP key packet exceeds Metal chunk buffer");
 
         std::vector<u32> chunks(padded.size() / sizeof(u32));
