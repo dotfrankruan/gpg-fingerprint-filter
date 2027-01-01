@@ -71,12 +71,26 @@ int main(int argc, char **argv) {
         for (const Case &c: cases) {
             std::size_t blocks = (c.packet_size + 9 + 63) / 64;
             for (u32 threadgroup_size: threadgroup_sizes) {
-                double rate = benchmark(
-                    candidate_count,
-                    threadgroup_size,
-                    c.kind,
-                    c.packet_size,
-                    iterations);
+                double rate;
+                try {
+                    rate = benchmark(
+                        candidate_count,
+                        threadgroup_size,
+                        c.kind,
+                        c.packet_size,
+                        iterations);
+                } catch (const std::runtime_error &error) {
+                    // A kernel that needs many registers can have a lower
+                    // threadgroup limit than the others; report and go on.
+                    std::printf(
+                        "%s,%zu,%zu,%u,skipped: %s\n",
+                        c.hash,
+                        c.packet_size,
+                        blocks,
+                        threadgroup_size,
+                        error.what());
+                    continue;
+                }
                 std::printf(
                     "%s,%zu,%zu,%u,%.0f\n",
                     c.hash,
