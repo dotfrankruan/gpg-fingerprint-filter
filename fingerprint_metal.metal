@@ -111,6 +111,26 @@ constant uint sha256_k[64] = {
     0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u,
 };
 
+static inline void sha256_round(
+        uint word_plus_k,
+        thread uint &a, thread uint &b, thread uint &c, thread uint &d,
+        thread uint &e, thread uint &f, thread uint &g, thread uint &h) {
+    uint t1 = h + (rotate_right(e, 6) ^ rotate_right(e, 11) ^ rotate_right(e, 25)) +
+              ((e & f) ^ (~e & g)) + word_plus_k;
+    uint t2 = (rotate_right(a, 2) ^ rotate_right(a, 13) ^ rotate_right(a, 22)) +
+              ((a & b) ^ (a & c) ^ (b & c));
+    h = g;
+    g = f;
+    f = e;
+    e = d + t1;
+    d = c;
+    c = b;
+    b = a;
+    a = t1 + t2;
+}
+
+// Full SHA-256 block including the message schedule. Only used for the
+// first block, the one that holds the per-candidate creation time.
 static inline void sha256_block(thread uint words[16], thread uint state[8]) {
     uint a = state[0];
     uint b = state[1];
@@ -121,6 +141,7 @@ static inline void sha256_block(thread uint words[16], thread uint state[8]) {
     uint g = state[6];
     uint h = state[7];
 
+#pragma unroll
     for (uint round = 0; round < 64; ++round) {
         uint word;
         if (round < 16) {
@@ -133,20 +154,36 @@ static inline void sha256_block(thread uint words[16], thread uint state[8]) {
             word = words[round & 15u] =
                 words[round & 15u] + s0 + words[(round - 7) & 15u] + s1;
         }
-
-        uint t1 = h + (rotate_right(e, 6) ^ rotate_right(e, 11) ^ rotate_right(e, 25)) +
-                  ((e & f) ^ (~e & g)) + sha256_k[round] + word;
-        uint t2 = (rotate_right(a, 2) ^ rotate_right(a, 13) ^ rotate_right(a, 22)) +
-                  ((a & b) ^ (a & c) ^ (b & c));
-        h = g;
-        g = f;
-        f = e;
-        e = d + t1;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + t2;
+        sha256_round(word + sha256_k[round], a, b, c, d, e, f, g, h);
     }
+
+    state[0] += a;
+    state[1] += b;
+    state[2] += c;
+    state[3] += d;
+    state[4] += e;
+    state[5] += f;
+    state[6] += g;
+    state[7] += h;
+}
+
+// SHA-256 block whose message schedule was expanded on the CPU. SCHEDULE
+// holds the 64 values W[t] + K[t]; they are the same for every candidate.
+static inline void sha256_block_scheduled(
+        constant uint *schedule,
+        thread uint state[8]) {
+    uint a = state[0];
+    uint b = state[1];
+    uint c = state[2];
+    uint d = state[3];
+    uint e = state[4];
+    uint f = state[5];
+    uint g = state[6];
+    uint h = state[7];
+
+#pragma unroll
+    for (uint round = 0; round < 64; ++round)
+        sha256_round(schedule[round], a, b, c, d, e, f, g, h);
 
     state[0] += a;
     state[1] += b;
@@ -224,13 +261,17 @@ kernel void fingerprint_search(
 }
 
 // v5 fingerprints: SHA-256 with the creation time at packet bytes 6..9, the
-// low half of word 1 and the high half of word 2 of the first block.
+// low half of word 1 and the high half of word 2 of the first block. Only
+// that block differs between candidates. The message schedules of all later
+// blocks are expanded once on the CPU and passed in SCHEDULE (64 words per
+// block, starting with block 1).
 kernel void fingerprint_search_sha256(
         device const uint *chunks [[buffer(0)]],
         constant DispatchParams &params [[buffer(1)]],
         device atomic_uint *result [[buffer(2)]],
         device const PatternDescriptor *patterns [[buffer(3)]],
         device const PatternConstraint *constraints [[buffer(4)]],
+        constant uint *schedule [[buffer(5)]],
         uint index [[thread_position_in_grid]]) {
     if (index >= params.candidate_count)
         return;
@@ -240,17 +281,16 @@ kernel void fingerprint_search_sha256(
         0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u,
     };
 
-    for (uint chunk_index = 0; chunk_index < params.chunk_count; ++chunk_index) {
-        uint words[16];
-        for (uint i = 0; i < 16; ++i)
-            words[i] = chunks[chunk_index * 16 + i];
-        if (chunk_index == 0) {
-            uint key_time = params.key_time0 - index;
-            words[1] = (words[1] & 0xffff0000u) | (key_time >> 16);
-            words[2] = (key_time << 16) | (words[2] & 0x0000ffffu);
-        }
-        sha256_block(words, state);
-    }
+    uint words[16];
+    for (uint i = 0; i < 16; ++i)
+        words[i] = chunks[i];
+    uint key_time = params.key_time0 - index;
+    words[1] = (words[1] & 0xffff0000u) | (key_time >> 16);
+    words[2] = (key_time << 16) | (words[2] & 0x0000ffffu);
+    sha256_block(words, state);
+
+    for (uint chunk_index = 1; chunk_index < params.chunk_count; ++chunk_index)
+        sha256_block_scheduled(schedule + (chunk_index - 1) * 64, state);
 
     uchar fingerprint[64];
     for (uint word_index = 0; word_index < 8; ++word_index) {

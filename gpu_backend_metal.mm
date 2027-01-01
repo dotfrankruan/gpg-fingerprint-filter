@@ -158,6 +158,39 @@ void parse_patterns(
     }
 }
 
+// Expand the SHA-256 message schedule of every block after the first and
+// add the round constants, giving the 64 values W[t] + K[t] per block that
+// fingerprint_search_sha256 reads. CHUNKS holds the padded message as
+// big-endian words.
+std::vector<u32> sha256_schedule_after_first_block(const std::vector<u32> &chunks) {
+    static const u32 k[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    };
+    auto rotr = [](u32 x, u32 n) { return (x >> n) | (x << (32 - n)); };
+
+    std::vector<u32> schedule;
+    for (std::size_t block = 1; block < chunks.size() / 16; ++block) {
+        u32 w[64];
+        for (int t = 0; t < 16; ++t)
+            w[t] = chunks[block * 16 + t];
+        for (int t = 16; t < 64; ++t) {
+            u32 s0 = rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ (w[t - 15] >> 3);
+            u32 s1 = rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ (w[t - 2] >> 10);
+            w[t] = w[t - 16] + s0 + w[t - 7] + s1;
+        }
+        for (int t = 0; t < 64; ++t)
+            schedule.push_back(w[t] + k[t]);
+    }
+    return schedule;
+}
+
 std::runtime_error metal_error(const std::string &message, NSError *error) {
     if (error == nil)
         return std::runtime_error(message);
@@ -183,6 +216,7 @@ private:
     u32 key_time0_ = 0;
     u32 pattern_count_ = 0;
     u32 fingerprint_digits_;
+    bool sha256_;
 
 public:
     MetalManager(int n_block, int thread_per_block, unsigned long base_time,
@@ -190,7 +224,8 @@ public:
             candidate_count_(static_cast<u32>(n_block * thread_per_block)),
             thread_per_group_(static_cast<u32>(thread_per_block)),
             base_time_(static_cast<u32>(base_time)),
-            fingerprint_digits_(kind == FingerprintKind::V5 ? 64 : 40) {
+            fingerprint_digits_(kind == FingerprintKind::V5 ? 64 : 40),
+            sha256_(kind == FingerprintKind::V5) {
         if (n_block <= 0 || thread_per_block <= 0)
             throw std::runtime_error("Metal dispatch dimensions must be positive");
         if (base_time > UINT32_MAX)
@@ -292,6 +327,18 @@ public:
         if (chunk_buffer == nil)
             throw std::runtime_error("failed to allocate Metal key buffer");
 
+        id<MTLBuffer> schedule_buffer = nil;
+        if (sha256_) {
+            std::vector<u32> schedule = sha256_schedule_after_first_block(chunks);
+            if (schedule.empty())
+                schedule.push_back(0);  // single-block message; never read
+            schedule_buffer = [device_ newBufferWithBytes:schedule.data()
+                                                   length:schedule.size() * sizeof(schedule[0])
+                                                  options:MTLResourceStorageModeShared];
+            if (schedule_buffer == nil)
+                throw std::runtime_error("failed to allocate Metal schedule buffer");
+        }
+
         key_time0_ = base_time_;
         *static_cast<u32 *>([result_buffer_ contents]) = UINT32_MAX;
         DispatchParams params = {
@@ -312,6 +359,8 @@ public:
         [encoder setBuffer:result_buffer_ offset:0 atIndex:2];
         [encoder setBuffer:pattern_buffer_ offset:0 atIndex:3];
         [encoder setBuffer:constraint_buffer_ offset:0 atIndex:4];
+        if (schedule_buffer != nil)
+            [encoder setBuffer:schedule_buffer offset:0 atIndex:5];
         [encoder dispatchThreads:MTLSizeMake(candidate_count_, 1, 1)
               threadsPerThreadgroup:MTLSizeMake(thread_per_group_, 1, 1)];
         [encoder endEncoding];
