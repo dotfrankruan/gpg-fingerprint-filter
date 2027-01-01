@@ -43,8 +43,12 @@ int _main(const Config &conf) {
 
     const int num_block = time_offset / thread_per_block;
 
+    const bool gnupg_v5 = GPGKey::fingerprint_version(conf.algorithm) == 5;
+
     GPGWorker key_worker(conf.gpg_thread, conf.algorithm);
-    auto manager = make_gpu_backend(num_block, thread_per_block, conf.base_time);
+    auto manager = make_gpu_backend(
+        num_block, thread_per_block, conf.base_time,
+        gnupg_v5 ? FingerprintKind::V5 : FingerprintKind::V4);
     manager->load_patterns(conf.pattern);
 
     unsigned long long count = 0ULL;
@@ -75,6 +79,9 @@ int _main(const Config &conf) {
 
             puts("\nResult found!");
             printf("GPG key written to %s\n", filename.c_str());
+            if (gnupg_v5)
+                printf("The fingerprint matches once GnuPG adds this key as a "
+                       "subkey created at %u (see README).\n", result_time);
 
             if (!conf.batch_mode)
                 break;

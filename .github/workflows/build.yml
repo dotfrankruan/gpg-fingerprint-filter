@@ -39,6 +39,11 @@ jobs:
       - name: Inspect Metal device
         run: ./gpg-fingerprint-filter-gpu --device-info
 
+      # Compares Metal SHA-1 (v4) and SHA-256 (v5) fingerprints against
+      # libgcrypt on the hosted runner's paravirtual GPU.
+      - name: Run Metal correctness test
+        run: make test
+
       - name: Package Apple Silicon build
         run: |
           tar -czf gpg-fingerprint-filter-gpu-macos-arm64.tar.gz \

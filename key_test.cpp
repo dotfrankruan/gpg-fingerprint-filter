@@ -6,16 +6,18 @@ const char *cuGetErrorName_wrapper(CUresult err) {
     return msg;
 }
 
-CudaManager::CudaManager(int n_block, int thread_per_block, unsigned long base_time):
-        n_block_(n_block), thread_per_block_(thread_per_block), base_time_(base_time) {
+CudaManager::CudaManager(int n_block, int thread_per_block, unsigned long base_time,
+                         FingerprintKind kind):
+        n_block_(n_block), thread_per_block_(thread_per_block), base_time_(base_time),
+        kind_(kind), n_hash_words_(kind == FingerprintKind::V5 ? 8 : 5) {
     int batch_size = n_block * thread_per_block;
 
     CU_CALL(cuInit, 0);
     CU_CALL(cuDeviceGet, &cu_device, 0);
     CU_CALL(cuDevicePrimaryCtxRetain, &cu_context, cu_device);
 
-    for (auto &ptr: h)
-        CUDA_CALL(cudaMalloc, (void**)&ptr, batch_size * sizeof(u32));
+    for (int i = 0; i < n_hash_words_; i++)
+        CUDA_CALL(cudaMalloc, (void**)&h[i], batch_size * sizeof(u32));
 }
 
 CudaManager::~CudaManager() {

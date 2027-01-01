@@ -113,6 +113,11 @@ GPGKey::GPGKey(const std::string &algorithm) {
         pk_algo = PK_ECDH;
     } else if (algorithm == "mlkem768x25519") {
         pk_algo = PK_MLKEM768_X25519;
+    } else if (algorithm == "mlkem768x25519-gnupg") {
+        // Same key file as mlkem768x25519, but search for the fingerprint
+        // of the subkey GnuPG creates from it (see load_fpr_hash_packet).
+        pk_algo = PK_MLKEM768_X25519;
+        fpr_version = 5;
     } else {
         throw std::runtime_error("unsupported algorithm: " + algorithm);
     }
@@ -160,6 +165,9 @@ GPGKey::GPGKey(const std::string &algorithm) {
 }
 
 std::vector<uint8_t> GPGKey::load_fpr_hash_packet() const {
+    if (fpr_version == 5)
+        return load_gnupg_kyber_fpr_packet();
+
     std::vector<uint8_t> buf;
     uint16_t octet_count;
 
@@ -252,6 +260,60 @@ std::vector<uint8_t> GPGKey::load_seckey_packet() const {
     buf.push_back(csum & 0xFF);
 
     return buf;
+}
+
+static void push_be32(std::vector<uint8_t> &buf, uint32_t value) {
+    buf.push_back(value >> 24);
+    buf.push_back((value >> 16) & 0xFF);
+    buf.push_back((value >> 8) & 0xFF);
+    buf.push_back(value & 0xFF);
+}
+
+// GnuPG (checked with 2.5.25) imports the RFC 9980 key file, but its addkey
+// "existing key" command turns the key material into a v5 Kyber subkey
+// (algorithm 8). Build the input of that subkey's SHA-256 fingerprint:
+//
+//   0x9A, 4-octet length, version 5, 4-octet creation time, algorithm 8,
+//   4-octet key material length, key material
+//
+// where the key material is the curve OID GnuPG uses for "ietf25"
+// (1.3.6.1.4.1.11591.15.25), the X25519 public key as an SOS value (2-octet
+// bit count, then the value) and the ML-KEM-768 public key with a 4-octet
+// length prefix. The creation time is at byte offset 6.
+std::vector<uint8_t> GPGKey::load_gnupg_kyber_fpr_packet() const {
+    const std::vector<uint8_t> &x25519_pub = public_params.at(0);
+    const std::vector<uint8_t> &mlkem_pub = public_params.at(1);
+    static const uint8_t ietf25_oid[] = {
+        0x09, 0x2B, 0x06, 0x01, 0x04, 0x01, 0xDA, 0x47, 0x0F, 0x19 };
+
+    std::vector<uint8_t> material(ietf25_oid, ietf25_oid + sizeof(ietf25_oid));
+
+    // SOS bit count: leading zero bits of the first octet are not counted.
+    uint16_t nbits = x25519_pub.size() * 8;
+    if (x25519_pub[0])
+        for (uint8_t mask = 0x80; !(x25519_pub[0] & mask); mask >>= 1)
+            nbits--;
+    material.push_back(nbits >> 8);
+    material.push_back(nbits & 0xFF);
+    material.insert(material.end(), x25519_pub.begin(), x25519_pub.end());
+
+    push_be32(material, mlkem_pub.size());
+    material.insert(material.end(), mlkem_pub.begin(), mlkem_pub.end());
+
+    std::vector<uint8_t> buf;
+    buf.reserve(material.size() + 15);
+    buf.push_back(0x9A);
+    push_be32(buf, material.size() + 10);
+    buf.push_back(0x05);
+    push_be32(buf, creation_time);
+    buf.push_back(8);
+    push_be32(buf, material.size());
+    buf.insert(buf.end(), material.begin(), material.end());
+    return buf;
+}
+
+int GPGKey::fingerprint_version(const std::string &algorithm) {
+    return algorithm == "mlkem768x25519-gnupg" ? 5 : 4;
 }
 
 void GPGKey::set_creation_time(uint32_t timestamp) {

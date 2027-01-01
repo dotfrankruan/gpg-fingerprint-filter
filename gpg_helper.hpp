@@ -23,9 +23,12 @@ private:
     };
 
     openpgp_pk_algos pk_algo;
+    int fpr_version = 4;
     uint32_t creation_time;
     std::vector<std::vector<uint8_t>> private_params;
     std::vector<std::vector<uint8_t>> public_params;
+
+    std::vector<uint8_t> load_gnupg_kyber_fpr_packet() const;
 public:
     explicit GPGKey(const std::string &algorithm);
 
@@ -37,6 +40,10 @@ public:
     std::vector<uint8_t> load_fpr_hash_packet() const;
     std::vector<uint8_t> load_seckey_packet() const;
     void set_creation_time(uint32_t timestamp);
+
+    // 4: SHA-1 over the packet, creation time at byte offset 4.
+    // 5: SHA-256 over the packet, creation time at byte offset 6.
+    static int fingerprint_version(const std::string &algorithm);
 };
 
 class GPGWorker {
