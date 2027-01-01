@@ -96,8 +96,10 @@ syntax is unchanged: the parser is the original one, with an added check for
 ## Static analysis (no GPU needed)
 
 `make cuda-kernel-report` compiles the kernel with NVRTC for Turing to
-Blackwell and prints ptxas usage. CI runs it and fails on any register spill
-or stack frame. With CUDA 12.9 and pattern `deadbeef`:
+Blackwell and prints ptxas usage. CI runs it for an 8-digit pattern and for
+40- and 64-digit patterns (the highest register pressure). It fails on a
+compile error, a missing kernel, any register spill, or a stack frame. With
+CUDA 12.9 and pattern `deadbeef`:
 
 | Arch | v4 single | v4 multi | v5 single | v5 multi |
 |---|---|---|---|---|
@@ -110,7 +112,8 @@ or stack frame. With CUDA 12.9 and pattern `deadbeef`:
 | sm_120 (RTX 50) | 34 | 32 | 44 | 40 |
 
 The values are registers per thread. There are 0 bytes of spills and stack
-on every architecture.
+on every architecture. Full-length patterns need at most 44 registers (v4
+and v5 with 40 digits) and 47 (v5 with 64 digits), still without spills.
 
 SASS instruction mix on sm_86 (from `cuobjdump -sass` on the report's
 cubins):
@@ -128,13 +131,19 @@ cubins):
   all three-input boolean functions, and `IADD3`/`LEA` for the additions, so
   no hand-written PTX is needed.
 
-Occupancy follows from the register counts. The v4 kernels (30–34
-registers) reach full occupancy on every architecture at any block size. So
-do the v5 kernels on sm_75, sm_80, sm_90 and sm_100, and the v5 multi-block
-kernel on sm_120. ML-KEM packets always use the multi-block kernel. On sm_86
-and sm_89, the v5 kernels use 42–43 registers, which allows 42 warps per SM
-by registers (of 48). How many of those are actually resident depends on the
-block size:
+Occupancy follows from the register counts and the per-SM thread limit.
+That limit is 1,024 threads on sm_75, 2,048 on sm_80, sm_90 and sm_100, and
+1,536 on sm_86, sm_89 and sm_120.
+
+- **v4 kernels (30–34 registers).** Registers do not limit them on any
+  architecture. On the 1,536-thread architectures, 1024-thread blocks still
+  cap occupancy at 67% (one block per SM). 128, 256 and 512 reach 100%.
+- **v5 kernels on sm_75, sm_80, sm_90 and sm_100, and the v5 multi-block
+  kernel on sm_120 (40 registers).** The same holds. ML-KEM packets always
+  use the multi-block kernel.
+- **v5 kernels on sm_86 and sm_89 (42–47 registers).** Registers allow 42
+  warps per SM (of 48). How many are actually resident depends on the block
+  size:
 
 | Block size | Resident threads per SM (sm_86, v5) | Occupancy |
 |---|---|---|
@@ -194,7 +203,20 @@ tools/cuda-benchmark-compare.sh       # original (b10746d) vs current, same GPU
 ```
 
 For each configuration it warms up (1 s by default), then measures for at
-least 5 s, cycling through 32 pre-generated keys. It reports:
+least 5 s, cycling through 32 pre-generated keys.
+
+By default, the pattern is the full fingerprint of the first key at one
+planted candidate. Each time that key comes round, the reported timestamp
+must be exactly the planted one, and no other key may match. Otherwise the
+run aborts. This applies to both backends, so a failed or skipped kernel
+launch cannot produce a fast but wrong number. When benchmarking the
+original backend, launch errors are also checked after every key.
+
+A full-length pattern keeps every state word live, so it is the worst case
+for the fused kernel. `--pattern deadbeef` measures a typical suffix pattern
+instead, but then results are not checked.
+
+It reports:
 
 - **`hashes_per_s_host`, `host_ms_per_key`:** end-to-end, from
   `std::chrono::steady_clock` around `test_key()` plus `get_result_time()`.

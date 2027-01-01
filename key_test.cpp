@@ -26,6 +26,7 @@ CudaManager::CudaManager(int n_block, int thread_per_block, unsigned long base_t
     CU_CALL(cuMemAlloc, &cu_result, sizeof(u32));
     CU_CALL(cuMemsetD32, cu_result, UINT32_MAX, 1);
     CU_CALL(cuMemAllocHost, reinterpret_cast<void **>(&host_result_), sizeof(u32));
+    *host_result_ = UINT32_MAX;
 }
 
 CudaManager::~CudaManager() {

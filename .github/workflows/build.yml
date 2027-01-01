@@ -134,15 +134,31 @@ jobs:
           PKG_CONFIG_PATH: /opt/gcrypt/lib/pkgconfig
         run: make host-test GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)"
 
-      # Compile the kernel with NVRTC for Turing to Blackwell and fail on any
-      # register spill or stack use.
+      # Compile the kernel with NVRTC for Turing to Blackwell (7 targets, 2
+      # kernels each) and fail on any compile error, register spill or stack
+      # use. Full-length patterns keep every state word live, which is the
+      # highest register pressure.
       - name: CUDA kernel resource report
+        shell: bash
         run: |
-          ./cuda-kernel-report deadbeef | tee kernel-report.txt
-          if grep -E "[1-9][0-9]* bytes (spill|stack)" kernel-report.txt; then
-            echo "the search kernel spills registers or uses a stack frame" >&2
-            exit 1
-          fi
+          set -euo pipefail
+          check() {
+            local pattern=$1 expected=$2
+            ./cuda-kernel-report "$pattern" | tee kernel-report.txt
+            local kernels
+            kernels=$(grep -cE "Used [0-9]+ registers" kernel-report.txt || true)
+            if [ "$kernels" -ne "$expected" ]; then
+              echo "expected ptxas usage for $expected kernels, got $kernels" >&2
+              exit 1
+            fi
+            if grep -E "[1-9][0-9]* bytes (spill|stack)" kernel-report.txt; then
+              echo "the search kernel spills registers or uses a stack frame" >&2
+              exit 1
+            fi
+          }
+          check deadbeef 28                  # v4 and v5
+          check "$(printf 'f%.0s' {1..40})" 28
+          check "$(printf 'f%.0s' {1..64})" 14   # v5 only
 
       # Do not execute the binary here: GitHub-hosted runners do not provide an
       # NVIDIA GPU. On NVIDIA hardware, `make test` runs cuda-correctness-test.

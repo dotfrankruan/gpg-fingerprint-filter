@@ -37,8 +37,8 @@ int main(int argc, char **argv) {
         try {
             src = cuda_search_kernel_source(pattern, kind);
         } catch (const std::runtime_error &e) {
-            std::printf("%s: %s\n", kind_name, e.what());
-            failures++;
+            // e.g. a 64-digit pattern is only valid for v5 fingerprints
+            std::printf("%s: skipped: %s\n", kind_name, e.what());
             continue;
         }
         for (int arch: archs) {

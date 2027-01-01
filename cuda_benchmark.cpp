@@ -10,6 +10,17 @@
 //     --keygen-threads N   also measure the full pipeline with N key
 //                          generation threads, as the program runs (0 = skip;
 //                          default: number of CPUs)
+//     --pattern P          search pattern (default: see below)
+//
+// Pattern and result check: by default the pattern is the full 40- or
+// 64-digit fingerprint of the first key at one planted candidate. Every time
+// that key comes round, the backend must report exactly that timestamp, and
+// no other key may match; any difference aborts the run. This checks that
+// the GPU really computed every candidate during the measurement, for both
+// backends. A full-length pattern keeps every hash state word live, so it is
+// also the most expensive pattern for the fused kernel (a worst case). With
+// --pattern, results are not checked; a short suffix pattern lets the fused
+// kernel skip the final rounds that only feed unused state words.
 //
 // Each configuration cycles through 32 pre-generated keys of the algorithm.
 // Per key the backend uploads the key data, runs the search over all
@@ -47,6 +58,8 @@
 #include "gpu_backend.hpp"
 #ifndef CUDA_BENCH_BASELINE
 #include "key_test.hpp"
+#else
+#include <cuda_runtime_api.h>
 #endif
 
 namespace {
@@ -77,6 +90,26 @@ size_t free_device_memory() {
     return free_bytes;
 }
 
+// Uppercase hex fingerprint of PACKET with creation time T, computed on the
+// CPU with libgcrypt.
+std::string cpu_fingerprint(std::vector<u8> packet, u32 t, FingerprintKind kind) {
+    const bool v5 = kind == FingerprintKind::V5;
+    const std::size_t off = v5 ? 6 : 4;
+    for (int i = 0; i < 4; i++)
+        packet.at(off + i) = static_cast<u8>(t >> (24 - 8 * i));
+    unsigned char digest[32];
+    gcry_md_hash_buffer(v5 ? GCRY_MD_SHA256 : GCRY_MD_SHA1, digest, packet.data(), packet.size());
+    static const char hex[] = "0123456789ABCDEF";
+    std::string out;
+    for (int i = 0; i < (v5 ? 32 : 20); i++) {
+        out.push_back(hex[digest[i] >> 4]);
+        out.push_back(hex[digest[i] & 15]);
+    }
+    return out;
+}
+
+const u32 bench_base_time = 1800000000u;
+
 struct Result {
     double keys = 0;
     double candidates = 0;
@@ -86,16 +119,22 @@ struct Result {
 };
 
 Result run(const std::string &algorithm, int tpb, unsigned long candidates,
-           double warmup_s, double measure_s, const std::vector<std::vector<u8>> &keys) {
+           double warmup_s, double measure_s, const std::vector<std::vector<u8>> &keys,
+           const std::string &custom_pattern) {
     const FingerprintKind kind = GPGKey::fingerprint_version(algorithm) == 5
         ? FingerprintKind::V5 : FingerprintKind::V4;
     const int n_block = static_cast<int>(candidates / tpb);   // as in main.cpp
     const double dispatched = static_cast<double>(n_block) * tpb;
 
+    // Plant a match for key 0 in the middle of the candidate range.
+    const u32 planted = static_cast<u32>(dispatched / 2);
+    const bool verify = custom_pattern.empty();
+    const std::string pattern = verify
+        ? cpu_fingerprint(keys[0], bench_base_time - planted, kind) : custom_pattern;
+
     size_t free_before = free_device_memory();
-    auto backend = make_gpu_backend(n_block, tpb, 1800000000ul, kind);
-    // Matches with probability 16^-40 (or 16^-64): the search never stops early.
-    backend->load_patterns(kind == FingerprintKind::V5 ? std::string(64, 'f') : std::string(40, 'f'));
+    auto backend = make_gpu_backend(n_block, tpb, bench_base_time, kind);
+    backend->load_patterns(pattern);
 
     Result r;
 #ifndef CUDA_BENCH_BASELINE
@@ -120,7 +159,8 @@ Result run(const std::string &algorithm, int tpb, unsigned long candidates,
 
     size_t next = 0;
     auto one_key = [&](bool record) {
-        const auto &packet = keys[next++ % keys.size()];
+        const size_t key_index = next++ % keys.size();
+        const auto &packet = keys[key_index];
         auto t0 = steady::now();
         BENCH_CU(cuEventRecord(start, nullptr));
         backend->test_key(packet);
@@ -135,7 +175,19 @@ Result run(const std::string &algorithm, int tpb, unsigned long candidates,
 #else
         float kernel = 0;
 #endif
-        (void)found;
+#ifdef CUDA_BENCH_BASELINE
+        // The original backend launches its hash kernels without checking.
+        cudaError_t launch = cudaGetLastError();
+        if (launch != cudaSuccess)
+            throw std::runtime_error(std::string("kernel launch failed: ") + cudaGetErrorString(launch));
+#endif
+        if (verify) {
+            u32 expected = key_index == 0 ? bench_base_time - planted : UINT32_MAX;
+            if (found != expected)
+                throw std::runtime_error(
+                    "result check failed for key " + std::to_string(key_index) +
+                    ": expected " + std::to_string(expected) + ", got " + std::to_string(found));
+        }
         if (record) {
             r.keys++;
             r.candidates += dispatched;
@@ -167,7 +219,8 @@ void run_pipeline(const std::string &algorithm, int tpb, unsigned long candidate
         ? FingerprintKind::V5 : FingerprintKind::V4;
     const int n_block = static_cast<int>(candidates / tpb);
     GPGWorker worker(threads, algorithm);
-    auto backend = make_gpu_backend(n_block, tpb, 1800000000ul, kind);
+    auto backend = make_gpu_backend(n_block, tpb, bench_base_time, kind);
+    // Full length, so it practically never matches and never stops early.
     backend->load_patterns(kind == FingerprintKind::V5 ? std::string(64, 'f') : std::string(40, 'f'));
     for (int i = 0; i < 4; i++) {   // warm-up
         auto key = worker.recv_key();
@@ -197,6 +250,7 @@ int main(int argc, char **argv) {
     std::vector<std::string> algorithms = {
         "ed25519", "cv25519", "nistp256", "mlkem768x25519", "mlkem768x25519-gnupg" };
     int keygen_threads = static_cast<int>(std::max(std::thread::hardware_concurrency(), 1u));
+    std::string custom_pattern;
 
     for (int i = 1; i + 1 < argc; i += 2) {
         std::string opt = argv[i], val = argv[i + 1];
@@ -206,6 +260,7 @@ int main(int argc, char **argv) {
         else if (opt == "--block-sizes") { block_sizes.clear(); for (auto &s: split(val)) block_sizes.push_back(std::stoi(s)); }
         else if (opt == "--algorithms") algorithms = split(val);
         else if (opt == "--keygen-threads") keygen_threads = std::stoi(val);
+        else if (opt == "--pattern") custom_pattern = val;
         else { std::fprintf(stderr, "unknown option %s\n", opt.c_str()); return 2; }
     }
 
@@ -232,8 +287,9 @@ int main(int argc, char **argv) {
         const char *impl = "fused";
 #endif
         std::printf("# backend=%s device=\"%s\" sm_%d%d SMs=%d driver=%d candidates/key=%lu "
-                    "warmup=%.1fs measure=%.1fs\n",
-                    impl, name, major, minor, sms, drv, candidates, warmup, seconds);
+                    "warmup=%.1fs measure=%.1fs pattern=%s\n",
+                    impl, name, major, minor, sms, drv, candidates, warmup, seconds,
+                    custom_pattern.empty() ? "full-length, results checked" : custom_pattern.c_str());
 
         NULLABLE_CALL(gcry_check_version, GCRYPT_VERSION);
         gcry_control(GCRYCTL_DISABLE_SECMEM, 0);
@@ -252,7 +308,7 @@ int main(int argc, char **argv) {
             for (int tpb: block_sizes) {
                 Result r;
                 try {
-                    r = run(algorithm, tpb, candidates, warmup, seconds, keys);
+                    r = run(algorithm, tpb, candidates, warmup, seconds, keys, custom_pattern);
                 } catch (const std::runtime_error &e) {
                     std::printf("kernel,%s,%zu,%d,skipped: %s\n", algorithm.c_str(),
                                 keys[0].size(), tpb, e.what());

@@ -28,9 +28,12 @@ git -C "$root" worktree add --detach "$work/baseline" "$baseline" >/dev/null 2>&
 make -C "$work/baseline" gpu_backend_cuda.o key_test.o key_test_sha1.o key_test_pattern.o gpg_helper.o >/dev/null
 inc=$(pkg-config --cflags libgcrypt)
 gcrypt=$(pkg-config --libs libgcrypt)
+# Copy the benchmark into the worktree so its includes resolve to the
+# baseline's own headers.
+cp "$root/cuda_benchmark.cpp" "$work/baseline/cuda_benchmark.cpp"
 ( cd "$work/baseline" &&
   nvcc -o "$work/baseline-benchmark" -O3 -std=c++14 $inc -I. -DCUDA_BENCH_BASELINE \
-      "$root/cuda_benchmark.cpp" gpu_backend_cuda.o key_test.o key_test_sha1.o \
+      cuda_benchmark.cpp gpu_backend_cuda.o key_test.o key_test_sha1.o \
       key_test_pattern.o gpg_helper.o ${GCRYPT_LIBS:-$gcrypt} ${NVRTC_LIBS:--lnvrtc} -lcuda )
 
 echo "== original"
