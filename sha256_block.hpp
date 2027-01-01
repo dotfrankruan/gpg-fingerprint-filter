@@ -1,9 +1,10 @@
 #ifndef SHA256_BLOCK_HPP
 #define SHA256_BLOCK_HPP
 
-// SHA-256 helpers for the CUDA backend. They are plain functions marked for
-// both host and device so the same code can be checked against a CPU
-// reference implementation.
+// SHA-256 helpers. They are marked for both host and device: the CUDA
+// kernels use them on the GPU, the CUDA and Metal backends use
+// sha256_expand_schedule on the host, and the same code can be checked
+// against a CPU reference implementation.
 
 #ifdef __CUDACC__
 #define SHA256_HD __host__ __device__ __forceinline__
@@ -13,10 +14,8 @@
 
 #define SHA256_ROTR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
 
-// Process one 64-byte block held in W (big-endian words; W is clobbered)
-// and add the result to the eight state words in S.
 SHA256_HD
-void sha256_block(unsigned int w[16], unsigned int s[8]) {
+unsigned int sha256_k(int i) {
     const unsigned int k[64] = {
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -27,7 +26,32 @@ void sha256_block(unsigned int w[16], unsigned int s[8]) {
         0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
     };
+    return k[i];
+}
 
+// One compression round. WK is the schedule word plus the round constant.
+SHA256_HD
+void sha256_round(unsigned int wk, unsigned int &a, unsigned int &b, unsigned int &c,
+                  unsigned int &d, unsigned int &e, unsigned int &f, unsigned int &g,
+                  unsigned int &h) {
+    unsigned int t1 = h + (SHA256_ROTR(e, 6) ^ SHA256_ROTR(e, 11) ^ SHA256_ROTR(e, 25)) +
+                      ((e & f) ^ (~e & g)) + wk;
+    unsigned int t2 = (SHA256_ROTR(a, 2) ^ SHA256_ROTR(a, 13) ^ SHA256_ROTR(a, 22)) +
+                      ((a & b) ^ (a & c) ^ (b & c));
+    h = g;
+    g = f;
+    f = e;
+    e = d + t1;
+    d = c;
+    c = b;
+    b = a;
+    a = t1 + t2;
+}
+
+// Process one 64-byte block held in W (big-endian words; W is clobbered)
+// and add the result to the eight state words in S.
+SHA256_HD
+void sha256_block(unsigned int w[16], unsigned int s[8]) {
     unsigned int a = s[0], b = s[1], c = s[2], d = s[3];
     unsigned int e = s[4], f = s[5], g = s[6], h = s[7];
 
@@ -45,20 +69,41 @@ void sha256_block(unsigned int w[16], unsigned int s[8]) {
             unsigned int s1 = SHA256_ROTR(w2, 17) ^ SHA256_ROTR(w2, 19) ^ (w2 >> 10);
             wi = w[i % 16] = w[i % 16] + s0 + w[(i - 7) % 16] + s1;
         }
-
-        unsigned int t1 = h + (SHA256_ROTR(e, 6) ^ SHA256_ROTR(e, 11) ^ SHA256_ROTR(e, 25)) +
-                          ((e & f) ^ (~e & g)) + k[i] + wi;
-        unsigned int t2 = (SHA256_ROTR(a, 2) ^ SHA256_ROTR(a, 13) ^ SHA256_ROTR(a, 22)) +
-                          ((a & b) ^ (a & c) ^ (b & c));
-        h = g;
-        g = f;
-        f = e;
-        e = d + t1;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + t2;
+        sha256_round(wi + sha256_k(i), a, b, c, d, e, f, g, h);
     }
+
+    s[0] += a; s[1] += b; s[2] += c; s[3] += d;
+    s[4] += e; s[5] += f; s[6] += g; s[7] += h;
+}
+
+// Expand the message schedule of one block (W, 16 big-endian words) and add
+// the round constants: OUT[t] = W[t] + K[t] for t = 0..63. Blocks that are
+// the same for every candidate are expanded once on the host this way.
+SHA256_HD
+void sha256_expand_schedule(const unsigned int w_in[16], unsigned int out[64]) {
+    unsigned int w[64];
+    for (int t = 0; t < 16; t++)
+        w[t] = w_in[t];
+    for (int t = 16; t < 64; t++) {
+        unsigned int s0 = SHA256_ROTR(w[t - 15], 7) ^ SHA256_ROTR(w[t - 15], 18) ^ (w[t - 15] >> 3);
+        unsigned int s1 = SHA256_ROTR(w[t - 2], 17) ^ SHA256_ROTR(w[t - 2], 19) ^ (w[t - 2] >> 10);
+        w[t] = w[t - 16] + s0 + w[t - 7] + s1;
+    }
+    for (int t = 0; t < 64; t++)
+        out[t] = w[t] + sha256_k(t);
+}
+
+// Process one block from a schedule made by sha256_expand_schedule.
+SHA256_HD
+void sha256_block_scheduled(const unsigned int wk[64], unsigned int s[8]) {
+    unsigned int a = s[0], b = s[1], c = s[2], d = s[3];
+    unsigned int e = s[4], f = s[5], g = s[6], h = s[7];
+
+#ifdef __CUDACC__
+#pragma unroll
+#endif
+    for (int i = 0; i < 64; i++)
+        sha256_round(wk[i], a, b, c, d, e, f, g, h);
 
     s[0] += a; s[1] += b; s[2] += c; s[3] += d;
     s[4] += e; s[5] += f; s[6] += g; s[7] += h;

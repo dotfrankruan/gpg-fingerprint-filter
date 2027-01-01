@@ -7,6 +7,12 @@
 
 __constant__ static u32 chunk_buffer[max_fpr_chunk_words];
 
+// SHA-256 only: W[t] + K[t] for every block after the first, 64 words per
+// block. Those blocks are the same for every candidate, so their message
+// schedules are expanded once on the host.
+constexpr u32 max_sha256_schedule_words = (max_fpr_chunk_words / 16 - 1) * 64;
+__constant__ static u32 sha256_schedule[max_sha256_schedule_words];
+
 __forceinline__ __device__ static
 void sha1_main_loop(u32 w[16], u32 &a, u32 &b, u32 &c, u32 &d, u32 &e) {
 #pragma unroll
@@ -121,20 +127,27 @@ void proc_chunk0_sha256(u32 t0, Sha256State state) {
 __global__ static
 void proc_chunk_sha256(size_t chunk_idx, Sha256State state) {
     size_t index = blockIdx.x * blockDim.x + threadIdx.x;
-
-    u32 w[16];
-    memcpy(w, chunk_buffer + chunk_idx * 16, sizeof(w));
+    const size_t base = (chunk_idx - 1) * 64;
 
     u32 s[8];
 #pragma unroll
     for (int i = 0; i < 8; i++)
         s[i] = state.h[i][index];
 
-    sha256_block(w, s);
-
+    u32 a = s[0], b = s[1], c = s[2], d = s[3];
+    u32 e = s[4], f = s[5], g = s[6], h = s[7];
 #pragma unroll
-    for (int i = 0; i < 8; i++)
-        state.h[i][index] = s[i];
+    for (int i = 0; i < 64; i++)
+        sha256_round(sha256_schedule[base + i], a, b, c, d, e, f, g, h);
+
+    state.h[0][index] = s[0] + a;
+    state.h[1][index] = s[1] + b;
+    state.h[2][index] = s[2] + c;
+    state.h[3][index] = s[3] + d;
+    state.h[4][index] = s[4] + e;
+    state.h[5][index] = s[5] + f;
+    state.h[6][index] = s[6] + g;
+    state.h[7][index] = s[7] + h;
 }
 
 void CudaManager::gpu_proc_chunk(u32 n_chunk, u32 key_time0) const {
@@ -178,6 +191,17 @@ u32 CudaManager::load_key(const std::vector<u8> &pubkey) const {
 
     DIE_ON_ERR(sizeof(chunk_buffer) >= buf_len2);
     CUDA_CALL(cudaMemcpyToSymbol, chunk_buffer, buf.data(), buf_len2);  
+
+    if (kind_ == FingerprintKind::V5 && buf_len2 > 64) {
+        std::vector<u32> words(buf_len2 / 4);
+        memcpy(words.data(), buf.data(), buf_len2);
+        std::vector<u32> schedule((buf_len2 / 64 - 1) * 64);
+        for (u32 i = 1; i < buf_len2 / 64; i++)
+            sha256_expand_schedule(&words[i * 16], &schedule[(i - 1) * 64]);
+        DIE_ON_ERR(schedule.size() <= max_sha256_schedule_words);
+        CUDA_CALL(cudaMemcpyToSymbol, sha256_schedule, schedule.data(),
+                  schedule.size() * sizeof(u32));
+    }
 
     return buf_len2 / 64;
 }

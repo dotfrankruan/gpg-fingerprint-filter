@@ -20,7 +20,7 @@ fingerprint_metal.air: fingerprint_metal.metal
 fingerprint_metal.metallib: fingerprint_metal.air
 	$(METALLIB) -o $@ $<
 
-gpu_backend_metal.o: gpu_backend_metal.mm gpu_backend.hpp
+gpu_backend_metal.o: gpu_backend_metal.mm gpu_backend.hpp sha256_block.hpp
 	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
 
 gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
