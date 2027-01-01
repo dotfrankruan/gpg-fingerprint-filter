@@ -37,9 +37,10 @@ executable.
 
 #### NVIDIA CUDA / Linux
 
-With a compatible NVIDIA driver, CUDA 12 runtime including NVRTC, and
-`libgcrypt` installed, the tagged Linux x86-64 build can be downloaded and run
-directly:
+With a compatible NVIDIA driver and the CUDA 12 runtime including NVRTC
+installed, the tagged Linux x86-64 build can be downloaded and run directly.
+It has libgcrypt 1.12 built in, so the ML-KEM key types work without
+installing libgcrypt:
 
 ```sh
 curl -fLO https://github.com/dotfrankruan/gpg-fingerprint-filter/releases/latest/download/gpg-fingerprint-filter-gpu-linux-x86_64
@@ -175,8 +176,9 @@ fingerprint the search matches:
 
 Notes:
 
-- The build needs libgcrypt 1.12.0 or newer. With an older libgcrypt the
-  program still builds, but these options exit with an error.
+- Building from source needs libgcrypt 1.12.0 or newer for these options.
+  With an older libgcrypt the program still builds, but these options exit
+  with an error. The prebuilt Linux and macOS binaries support them.
 - Importing the key file needs GnuPG 2.5.24 or newer. The
   `mlkem768x25519-gnupg` workflow was tested with GnuPG 2.5.25.
 - Right after import, GnuPG lists the key with its v4 fingerprint. The
