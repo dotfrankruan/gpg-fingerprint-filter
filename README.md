@@ -37,9 +37,11 @@ executable.
 
 #### NVIDIA CUDA / Linux
 
-The tagged Linux x86-64 build only needs an NVIDIA driver that supports
-CUDA 12.8 (driver 570 or newer) and glibc 2.38 or newer (for example Ubuntu
-24.04). NVRTC and libgcrypt 1.12 are built in, so neither the CUDA toolkit
+The tagged Linux x86-64 build only needs an NVIDIA driver and glibc 2.38 or
+newer (for example Ubuntu 24.04). A driver for CUDA 12.9 (575 or newer) is
+the safe choice. On Turing to Blackwell GPUs the search kernel is compiled to
+native code for the installed GPU, so older CUDA 12 drivers may also work,
+but that has not been tested. NVRTC and libgcrypt 1.12 are built in, so neither the CUDA toolkit
 nor libgcrypt has to be installed, and the ML-KEM key types work:
 
 ```sh
@@ -112,13 +114,23 @@ make
 
 The command-line interface is shared by both backends.
 
+On an NVIDIA machine, `make test` checks GPU results against a CPU reference,
+and `make benchmark` measures hashes per second for the ed25519, cv25519,
+nistp256, mlkem768x25519 and mlkem768x25519-gnupg key types at several
+thread block sizes. `tools/cuda-benchmark-compare.sh` runs the same
+benchmark on the original backend for comparison. `make host-test` runs the
+search kernel on the CPU and needs no GPU. See
+[docs/cuda-backend.md](docs/cuda-backend.md) for how the backend works.
+
 ### Continuous Integration and Releases
 
 GitHub Actions compiles the Metal backend on an Apple Silicon macOS runner and
 performs a compile/link check for the CUDA backend in NVIDIA's CUDA development
 container. GitHub-hosted runners do not provide an NVIDIA GPU, so CUDA kernels
-are not executed there. Runtime correctness and benchmarks still require real
-Apple or NVIDIA GPU hardware.
+are not executed on a GPU there. Instead, CI runs the CUDA search kernel as
+plain C++ against a CPU reference (`make host-test`), and compiles it with
+NVRTC for Turing to Blackwell, failing on register spills. GPU correctness
+and benchmarks still require real NVIDIA hardware.
 
 Every successful workflow run stores both builds as 14-day artifacts. Pushing
 a tag whose name begins with `v`, such as `v1.0.0`, creates a GitHub Release and

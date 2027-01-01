@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     container:
-      image: nvidia/cuda:12.8.1-devel-ubuntu24.04
+      image: nvidia/cuda:12.9.1-devel-ubuntu24.04
     env:
       DEBIAN_FRONTEND: noninteractive
       # The hosted runner has no NVIDIA driver. The toolkit's stub library is
@@ -111,7 +111,8 @@ jobs:
         run: |
           make STATIC_NVRTC=1 \
             GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)" \
-            gpg-fingerprint-filter-gpu nvrtc-smoke-test
+            gpg-fingerprint-filter-gpu nvrtc-smoke-test cuda-kernel-report \
+            cuda-correctness-test cuda-benchmark
 
       - name: Check libgcrypt and NVRTC are linked statically
         run: |
@@ -126,8 +127,41 @@ jobs:
       - name: NVRTC smoke test
         run: ./nvrtc-smoke-test
 
+      # The fused search kernel, compiled as plain C++, against libgcrypt and
+      # a std::regex pattern reference.
+      - name: CUDA kernel host test
+        env:
+          PKG_CONFIG_PATH: /opt/gcrypt/lib/pkgconfig
+        run: make host-test GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)"
+
+      # Compile the kernel with NVRTC for Turing to Blackwell (7 targets, 2
+      # kernels each) and fail on any compile error, register spill or stack
+      # use. Full-length patterns keep every state word live, which is the
+      # highest register pressure.
+      - name: CUDA kernel resource report
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() {
+            local pattern=$1 expected=$2
+            ./cuda-kernel-report "$pattern" | tee kernel-report.txt
+            local kernels
+            kernels=$(grep -cE "Used [0-9]+ registers" kernel-report.txt || true)
+            if [ "$kernels" -ne "$expected" ]; then
+              echo "expected ptxas usage for $expected kernels, got $kernels" >&2
+              exit 1
+            fi
+            if grep -E "[1-9][0-9]* bytes (spill|stack)" kernel-report.txt; then
+              echo "the search kernel spills registers or uses a stack frame" >&2
+              exit 1
+            fi
+          }
+          check deadbeef 28                  # v4 and v5
+          check "$(printf 'f%.0s' {1..40})" 28
+          check "$(printf 'f%.0s' {1..64})" 14   # v5 only
+
       # Do not execute the binary here: GitHub-hosted runners do not provide an
-      # NVIDIA GPU. Runtime correctness is covered on real M5 and T4 hardware.
+      # NVIDIA GPU. On NVIDIA hardware, `make test` runs cuda-correctness-test.
       - name: Inspect linked binary
         run: file gpg-fingerprint-filter-gpu
 
@@ -141,6 +175,18 @@ jobs:
         with:
           name: gpg-fingerprint-filter-gpu-linux-x86_64
           path: gpg-fingerprint-filter-gpu-linux-x86_64
+          if-no-files-found: error
+          retention-days: 14
+
+      # GPU test and benchmark programs, so they can be run on NVIDIA
+      # hardware without a CUDA toolkit. Not part of releases.
+      - name: Upload CUDA test tools
+        uses: actions/upload-artifact@v4
+        with:
+          name: cuda-test-tools-linux-x86_64
+          path: |
+            cuda-correctness-test
+            cuda-benchmark
           if-no-files-found: error
           retention-days: 14
 
