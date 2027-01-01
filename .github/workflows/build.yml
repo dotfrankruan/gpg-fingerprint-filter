@@ -44,9 +44,6 @@ jobs:
       - name: Run Metal correctness test
         run: make test
 
-      - name: TEMP benchmark
-        run: make metal-benchmark && ./metal-benchmark 4194304 3
-
       - name: Package Apple Silicon build
         run: |
           tar -czf gpg-fingerprint-filter-gpu-macos-arm64.tar.gz \
