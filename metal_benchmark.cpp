@@ -9,6 +9,7 @@
 static double benchmark(
         u32 candidate_count,
         u32 threadgroup_size,
+        FingerprintKind kind,
         std::size_t packet_size,
         int iterations) {
     u32 group_count =
@@ -22,7 +23,8 @@ static double benchmark(
     auto backend = make_gpu_backend(
         static_cast<int>(group_count),
         static_cast<int>(threadgroup_size),
-        1800000000);
+        1800000000,
+        kind);
     backend->load_patterns("ffffffffffffffffffffffffffffffffffffffff");
 
     backend->test_key(packet);
@@ -48,23 +50,52 @@ int main(int argc, char **argv) {
     }
 
     const u32 threadgroup_sizes[] = {64, 128, 256, 512, 1024};
-    const std::size_t packet_sizes[] = {53, 137, 275};
+    struct Case {
+        const char *hash;
+        FingerprintKind kind;
+        std::size_t packet_size;
+    };
+    // 53/137/275 bytes: ed25519, cv25519 and RSA-2048 style v4 packets.
+    // 1225 bytes: mlkem768x25519 (v4). 1249 bytes: mlkem768x25519-gnupg (v5).
+    const Case cases[] = {
+        {"sha1", FingerprintKind::V4, 53},
+        {"sha1", FingerprintKind::V4, 137},
+        {"sha1", FingerprintKind::V4, 275},
+        {"sha1", FingerprintKind::V4, 1225},
+        {"sha256", FingerprintKind::V5, 1249},
+    };
 
     std::printf("candidates=%u iterations=%d\n", candidate_count, iterations);
-    std::printf("packet_bytes,sha1_blocks,threadgroup,candidates_per_second\n");
+    std::printf("hash,packet_bytes,blocks,threadgroup,candidates_per_second\n");
     try {
-        for (std::size_t packet_size: packet_sizes) {
-            std::size_t sha1_blocks = (packet_size + 9 + 63) / 64;
+        for (const Case &c: cases) {
+            std::size_t blocks = (c.packet_size + 9 + 63) / 64;
             for (u32 threadgroup_size: threadgroup_sizes) {
-                double rate = benchmark(
-                    candidate_count,
-                    threadgroup_size,
-                    packet_size,
-                    iterations);
+                double rate;
+                try {
+                    rate = benchmark(
+                        candidate_count,
+                        threadgroup_size,
+                        c.kind,
+                        c.packet_size,
+                        iterations);
+                } catch (const std::runtime_error &error) {
+                    // A kernel that needs many registers can have a lower
+                    // threadgroup limit than the others; report and go on.
+                    std::printf(
+                        "%s,%zu,%zu,%u,skipped: %s\n",
+                        c.hash,
+                        c.packet_size,
+                        blocks,
+                        threadgroup_size,
+                        error.what());
+                    continue;
+                }
                 std::printf(
-                    "%zu,%zu,%u,%.0f\n",
-                    packet_size,
-                    sha1_blocks,
+                    "%s,%zu,%zu,%u,%.0f\n",
+                    c.hash,
+                    c.packet_size,
+                    blocks,
                     threadgroup_size,
                     rate);
             }
