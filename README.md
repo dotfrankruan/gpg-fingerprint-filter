@@ -157,6 +157,33 @@ Examples:
 - `(xy){4}` equals to regex `([0-9a-f][0-9a-f])\1{3}$`
 - `xxxxa{4}` equals to regex `([0-9a-f])\1{3}aaaa$`
 
+### ML-KEM (Post-Quantum) Keys
+
+There are two ML-KEM-768+X25519 options. Both write the same kind of key
+file, a v4 ML-KEM-768+X25519 key (algorithm 35 from
+[RFC 9980](https://www.rfc-editor.org/rfc/rfc9980)). They differ in which
+fingerprint the search matches:
+
+- `-a mlkem768x25519-gnupg`: use this with GnuPG. The pattern is matched
+  against the fingerprint the key gets after GnuPG adds it as a subkey (see
+  Merge Key below). GnuPG stores it as its own v5 Kyber subkey, and v5
+  fingerprints are 64 hex digits long, so patterns can be up to 64 digits.
+- `-a mlkem768x25519`: the pattern is matched against the RFC 9980 v4
+  fingerprint (40 hex digits). Use this with OpenPGP software that keeps RFC
+  9980 keys as they are. GnuPG changes the fingerprint of these keys when it
+  adds them as subkeys.
+
+Notes:
+
+- The build needs libgcrypt 1.12.0 or newer. With an older libgcrypt the
+  program still builds, but these options exit with an error.
+- Importing the key file needs GnuPG 2.5.24 or newer. The
+  `mlkem768x25519-gnupg` workflow was tested with GnuPG 2.5.25.
+- Right after import, GnuPG lists the key with its v4 fingerprint. The
+  fingerprint you searched for appears on the subkey once it is merged.
+- The key packet is about 1.2 KB, so each candidate hashes 20 blocks instead
+  of the 5 SHA-1 blocks needed for RSA-2048. Expect a lower search speed.
+
 ### Import Key
 
 Import the generated private key:
@@ -197,3 +224,9 @@ gpg --expert --faked-system-time="[sub key timestamp]\!" --ignore-time-conflict 
 addkey
 13 (existing key)
 ```
+
+For `mlkem768x25519-gnupg` keys the steps are the same. The sub key timestamp
+is the first part of the generated file name (it is also printed when the
+match is found). GnuPG shows two keygrips for the imported ML-KEM key,
+separated by a comma. Enter both, exactly as printed, when `addkey` asks for
+the keygrip. Afterwards the new subkey has the fingerprint you searched for.

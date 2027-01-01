@@ -14,12 +14,15 @@
 
 class CudaManager final : public GpuBackend {
 private:
-    u32 *h[5] = {};
+    // Per-candidate hash state: 5 words for SHA-1, 8 for SHA-256.
+    u32 *h[8] = {};
     u32 key_time0 = 0;
 
     int n_block_;
     int thread_per_block_;
     unsigned long base_time_;
+    FingerprintKind kind_;
+    int n_hash_words_;
 
     u32 load_key(const std::vector<u8> &pubkey) const;
     void gpu_proc_chunk(u32 n_chunk, u32 key_time0) const;
@@ -32,7 +35,8 @@ private:
     CUdeviceptr cu_result = 0;
 
 public:
-    CudaManager(int n_block, int thread_per_block, unsigned long base_time);
+    CudaManager(int n_block, int thread_per_block, unsigned long base_time,
+                FingerprintKind kind);
 
     CudaManager(const CudaManager&) = delete;
     CudaManager& operator= (const CudaManager&) = delete;

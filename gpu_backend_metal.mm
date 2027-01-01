@@ -29,8 +29,10 @@ struct PatternConstraint {
     u32 rhs_is_literal;
 };
 
+// DIGITS is the fingerprint length in hex digits (40 or 64).
 void parse_single_pattern(
         const std::string &pattern,
+        u32 digits,
         std::vector<PatternDescriptor> &patterns,
         std::vector<PatternConstraint> &constraints) {
     if (pattern.empty())
@@ -104,8 +106,10 @@ void parse_single_pattern(
             throw std::runtime_error("invalid character in fingerprint pattern");
         }
 
-        if (symbols.size() > 40)
-            throw std::runtime_error("fingerprint pattern exceeds 40 hexadecimal digits");
+        if (symbols.size() > digits)
+            throw std::runtime_error(
+                "fingerprint pattern exceeds " + std::to_string(digits) +
+                " hexadecimal digits");
     }
 
     if (group_begin != -1 || group_end != -1)
@@ -115,7 +119,7 @@ void parse_single_pattern(
         static_cast<u32>(constraints.size()),
         0,
     };
-    u32 offset = 40 - static_cast<u32>(symbols.size());
+    u32 offset = digits - static_cast<u32>(symbols.size());
     for (u32 i = 0; i < symbols.size(); ++i) {
         int rhs = symbols[i];
         if (rhs == static_cast<int>(i))
@@ -137,6 +141,7 @@ void parse_single_pattern(
 
 void parse_patterns(
         const std::string &input,
+        u32 digits,
         std::vector<PatternDescriptor> &patterns,
         std::vector<PatternConstraint> &constraints) {
     std::size_t begin = 0;
@@ -144,6 +149,7 @@ void parse_patterns(
         std::size_t end = input.find('|', begin);
         parse_single_pattern(
             input.substr(begin, end == std::string::npos ? end : end - begin),
+            digits,
             patterns,
             constraints);
         if (end == std::string::npos)
@@ -176,12 +182,15 @@ private:
     u32 base_time_;
     u32 key_time0_ = 0;
     u32 pattern_count_ = 0;
+    u32 fingerprint_digits_;
 
 public:
-    MetalManager(int n_block, int thread_per_block, unsigned long base_time):
+    MetalManager(int n_block, int thread_per_block, unsigned long base_time,
+                 FingerprintKind kind):
             candidate_count_(static_cast<u32>(n_block * thread_per_block)),
             thread_per_group_(static_cast<u32>(thread_per_block)),
-            base_time_(static_cast<u32>(base_time)) {
+            base_time_(static_cast<u32>(base_time)),
+            fingerprint_digits_(kind == FingerprintKind::V5 ? 64 : 40) {
         if (n_block <= 0 || thread_per_block <= 0)
             throw std::runtime_error("Metal dispatch dimensions must be positive");
         if (base_time > UINT32_MAX)
@@ -210,9 +219,14 @@ public:
             throw metal_error(
                 "failed to load Metal library next to the executable", error);
 
-        id<MTLFunction> function = [library_ newFunctionWithName:@"fingerprint_search"];
+        NSString *function_name = kind == FingerprintKind::V5
+            ? @"fingerprint_search_sha256"
+            : @"fingerprint_search";
+        id<MTLFunction> function = [library_ newFunctionWithName:function_name];
         if (function == nil)
-            throw std::runtime_error("fingerprint_search is missing from Metal library");
+            throw std::runtime_error(
+                std::string([function_name UTF8String]) +
+                " is missing from Metal library");
 
         pipeline_ = [device_ newComputePipelineStateWithFunction:function error:&error];
         if (pipeline_ == nil)
@@ -231,7 +245,7 @@ public:
     void load_patterns(const std::string &input) override {
         std::vector<PatternDescriptor> patterns;
         std::vector<PatternConstraint> constraints;
-        parse_patterns(input, patterns, constraints);
+        parse_patterns(input, fingerprint_digits_, patterns, constraints);
 
         pattern_buffer_ = [device_ newBufferWithBytes:patterns.data()
                                                length:patterns.size() * sizeof(patterns[0])
@@ -260,7 +274,7 @@ public:
             padded.push_back(0);
         for (int shift = 56; shift >= 0; shift -= 8)
             padded.push_back(static_cast<u8>(bit_length >> shift));
-        if (padded.size() > 208 * sizeof(u32))
+        if (padded.size() > max_fpr_chunk_words * sizeof(u32))
             throw std::runtime_error("OpenPGP key packet exceeds Metal chunk buffer");
 
         std::vector<u32> chunks(padded.size() / sizeof(u32));
@@ -320,7 +334,8 @@ public:
 std::unique_ptr<GpuBackend> make_gpu_backend(
         int n_block,
         int thread_per_block,
-        unsigned long base_time) {
+        unsigned long base_time,
+        FingerprintKind kind) {
     return std::unique_ptr<GpuBackend>(
-        new MetalManager(n_block, thread_per_block, base_time));
+        new MetalManager(n_block, thread_per_block, base_time, kind));
 }

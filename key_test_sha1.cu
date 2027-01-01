@@ -1,11 +1,11 @@
 #include "key_test.hpp"
+#include "sha256_block.hpp"
 
 #ifndef LROT32
 #define LROT32(x, n) (((x)<<(n))|((x)>>(32-(n))))
 #endif
 
-// DSA, no key should be longer
-__constant__ static u32 chunk_buffer[208];
+__constant__ static u32 chunk_buffer[max_fpr_chunk_words];
 
 __forceinline__ __device__ static
 void sha1_main_loop(u32 w[16], u32 &a, u32 &b, u32 &c, u32 &d, u32 &e) {
@@ -95,7 +95,59 @@ void proc_chunk(size_t chunk_idx, u32 *h0, u32 *h1, u32 *h2, u32 *h3, u32 *h4) {
     h4[index] += e;
 }
 
+struct Sha256State {
+    u32 *h[8];
+};
+
+__global__ static
+void proc_chunk0_sha256(u32 t0, Sha256State state) {
+    size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+
+    u32 w[16];
+    memcpy(w, chunk_buffer, sizeof(w));
+    sha256_set_v5_time(w, t0 - index);
+
+    u32 s[8] = {
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    };
+    sha256_block(w, s);
+
+#pragma unroll
+    for (int i = 0; i < 8; i++)
+        state.h[i][index] = s[i];
+}
+
+__global__ static
+void proc_chunk_sha256(size_t chunk_idx, Sha256State state) {
+    size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+
+    u32 w[16];
+    memcpy(w, chunk_buffer + chunk_idx * 16, sizeof(w));
+
+    u32 s[8];
+#pragma unroll
+    for (int i = 0; i < 8; i++)
+        s[i] = state.h[i][index];
+
+    sha256_block(w, s);
+
+#pragma unroll
+    for (int i = 0; i < 8; i++)
+        state.h[i][index] = s[i];
+}
+
 void CudaManager::gpu_proc_chunk(u32 n_chunk, u32 key_time0) const {
+    if (kind_ == FingerprintKind::V5) {
+        Sha256State state;
+        for (int i = 0; i < 8; i++)
+            state.h[i] = h[i];
+        proc_chunk0_sha256<<<n_block_, thread_per_block_>>>(key_time0, state);
+        for (u32 i = 1; i < n_chunk; i++)
+            proc_chunk_sha256<<<n_block_, thread_per_block_>>>(i, state);
+        return;
+    }
+
     proc_chunk0<<<n_block_, thread_per_block_>>>(key_time0, h[0], h[1], h[2], h[3], h[4]);
     for (u32 i = 1; i < n_chunk; i++)
         proc_chunk<<<n_block_, thread_per_block_>>>(i, h[0], h[1], h[2], h[3], h[4]);

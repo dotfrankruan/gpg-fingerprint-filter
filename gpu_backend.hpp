@@ -9,6 +9,15 @@
 using u32 = std::uint32_t;
 using u8 = std::uint8_t;
 
+// Capacity, in 32-bit words, for the padded fingerprint packet. The largest
+// supported packet is the GnuPG Kyber one (1249 bytes, 320 words padded).
+constexpr u32 max_fpr_chunk_words = 512;
+
+// How a fingerprint is computed from the packet passed to test_key():
+//   V4: SHA-1, creation time at byte offset 4, 40 hex digits.
+//   V5: SHA-256, creation time at byte offset 6, 64 hex digits.
+enum class FingerprintKind { V4, V5 };
+
 class GpuBackend {
 public:
     virtual ~GpuBackend() = default;
@@ -22,6 +31,7 @@ public:
 std::unique_ptr<GpuBackend> make_gpu_backend(
     int n_block,
     int thread_per_block,
-    unsigned long base_time);
+    unsigned long base_time,
+    FingerprintKind kind = FingerprintKind::V4);
 
 #endif

@@ -7,7 +7,8 @@
 #include <nvrtc.h>
 #define NVRTC_CALL(func, args...) error_wrapper<nvrtcResult>(#func, (func)(args), NVRTC_SUCCESS, nvrtcGetErrorString)
 
-static std::string compile_single_pattern(const std::string &pattern) {
+// DIGITS is the fingerprint length in hex digits (40 or 64).
+static std::string compile_single_pattern(const std::string &pattern, int digits) {
     std::vector<int> tmp_out;
     std::map<char, int> symbol_map;
 
@@ -77,7 +78,7 @@ static std::string compile_single_pattern(const std::string &pattern) {
         };
     }
 
-    int offset = 40 - tmp_out.size();
+    int offset = digits - static_cast<int>(tmp_out.size());
     if ((offset < 0) || (bra != -1 && ket == -1))
         return "";
 
@@ -105,7 +106,8 @@ static std::string compile_single_pattern(const std::string &pattern) {
         return ret.substr(0, ret.size() - 4);
 }
 
-static std::string compile_patterns(const std::string &input) {
+// N_WORDS is the number of 32-bit hash state words (5 for SHA-1, 8 for SHA-256).
+static std::string compile_patterns(const std::string &input, int n_words) {
     std::stringstream ss;
     std::string::size_type pos;
     std::string buffer = input + "|";
@@ -114,15 +116,15 @@ static std::string compile_patterns(const std::string &input) {
 typedef unsigned int u32; \n\
 extern \"C\" __global__ \n\
 void pattern_check(u32 *result";
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < n_words; i++)
         ss << ", const u32* __restrict__ h" << i;
 
     ss << ") {\n\
   size_t index = blockIdx.x * blockDim.x + threadIdx.x; \n\
   u32 tmp; \n\
-  unsigned char w[40]; \n";
+  unsigned char w[" << n_words * 8 << "]; \n";
 
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < n_words; i++) {
         ss << "  tmp = h" << i << "[index];\n";
         for (int j = 0; j < 7; j++) {
             ss << "  w[" << i * 8 + j << "] = "
@@ -135,7 +137,7 @@ void pattern_check(u32 *result";
 
     while ((pos = buffer.find("|")) != std::string::npos) {
         auto pattern = buffer.substr(0, pos);
-        auto code = compile_single_pattern(pattern);
+        auto code = compile_single_pattern(pattern, n_words * 8);
 
         if (code == "")
             return "";
@@ -151,7 +153,7 @@ void pattern_check(u32 *result";
 }
 
 void CudaManager::load_patterns(const std::string &input) {
-    auto cuda_src = compile_patterns(input);
+    auto cuda_src = compile_patterns(input, n_hash_words_);
 
     nvrtcProgram prog;
     NVRTC_CALL(nvrtcCreateProgram, &prog, cuda_src.c_str(), NULL, 0, NULL, NULL);
@@ -192,7 +194,7 @@ void CudaManager::load_patterns(const std::string &input) {
 };
 
 void CudaManager::gpu_pattern_check() {
-    void *args[] = {&cu_result, h + 0, h + 1, h + 2, h + 3, h + 4};
+    void *args[] = {&cu_result, h + 0, h + 1, h + 2, h + 3, h + 4, h + 5, h + 6, h + 7};
     CU_CALL(cuLaunchKernel,
             cu_kernel,
             n_block_, 1, 1,
