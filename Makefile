@@ -43,7 +43,15 @@ benchmark: all metal-benchmark
 else
 NVCC = nvcc
 NVCCFLAGS = $(COMMON_FLAGS) --compiler-options -Wall,-Wextra
-LIBS = $(GCRYPT_LIBS) -lnvrtc -lcuda
+# `make STATIC_NVRTC=1` links NVRTC statically (CUDA 12 static libraries), so
+# the binary does not need libnvrtc.so at run time. libcuda.so always comes
+# from the installed NVIDIA driver.
+ifeq ($(STATIC_NVRTC),1)
+NVRTC_LIBS = -lnvrtc_static -lnvrtc-builtins_static -lnvptxcompiler_static
+else
+NVRTC_LIBS = -lnvrtc
+endif
+LIBS = $(GCRYPT_LIBS) $(NVRTC_LIBS) -lcuda
 OBJS = gpu_backend_cuda.o key_test.o key_test_sha1.o key_test_pattern.o gpg_helper.o
 
 gpu_backend_cuda.o: gpu_backend_cuda.cpp gpu_backend.hpp key_test.hpp
@@ -63,6 +71,11 @@ gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
 
 gpg-fingerprint-filter-gpu: main.cpp $(OBJS)
 	$(NVCC) -o $@ $(NVCCFLAGS) $(INC) $^ $(LIBS)
+
+# Compiles a pattern-check style kernel with NVRTC. Needs no GPU or driver,
+# so it checks the NVRTC linkage on build machines.
+nvrtc-smoke-test: nvrtc_smoke_test.cpp
+	$(NVCC) -o $@ $(NVCCFLAGS) $< $(NVRTC_LIBS)
 endif
 
 .PHONY: all benchmark clean test
@@ -70,4 +83,4 @@ endif
 all: gpg-fingerprint-filter-gpu
 
 clean:
-	$(RM) $(OBJS) gpg-fingerprint-filter-gpu metal-correctness-test metal-benchmark fingerprint_metal.air fingerprint_metal.metallib
+	$(RM) $(OBJS) gpg-fingerprint-filter-gpu metal-correctness-test metal-benchmark nvrtc-smoke-test fingerprint_metal.air fingerprint_metal.metallib

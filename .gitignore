@@ -1,6 +1,7 @@
 gpg-fingerprint-filter-gpu
 metal-correctness-test
 metal-benchmark
+nvrtc-smoke-test
 *.o
 *.out
 *.gpg

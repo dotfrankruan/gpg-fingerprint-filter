@@ -108,15 +108,23 @@ jobs:
       - name: Build CUDA backend
         env:
           PKG_CONFIG_PATH: /opt/gcrypt/lib/pkgconfig
-        run: make GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)"
+        run: |
+          make STATIC_NVRTC=1 \
+            GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)" \
+            gpg-fingerprint-filter-gpu nvrtc-smoke-test
 
-      - name: Check libgcrypt is linked statically
+      - name: Check libgcrypt and NVRTC are linked statically
         run: |
           ldd gpg-fingerprint-filter-gpu || true
-          if ldd gpg-fingerprint-filter-gpu | grep -q 'libgcrypt\|libgpg-error'; then
-            echo "libgcrypt is linked dynamically" >&2
+          if ldd gpg-fingerprint-filter-gpu | grep -q 'libgcrypt\|libgpg-error\|libnvrtc'; then
+            echo "libgcrypt or NVRTC is linked dynamically" >&2
             exit 1
           fi
+
+      # NVRTC runs on the CPU, so the statically linked copy can be exercised
+      # here even without an NVIDIA GPU or driver.
+      - name: NVRTC smoke test
+        run: ./nvrtc-smoke-test
 
       # Do not execute the binary here: GitHub-hosted runners do not provide an
       # NVIDIA GPU. Runtime correctness is covered on real M5 and T4 hardware.
