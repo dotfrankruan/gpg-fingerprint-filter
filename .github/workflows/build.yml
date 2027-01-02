@@ -44,6 +44,9 @@ jobs:
       - name: Run Metal correctness test
         run: make test
 
+      - name: ECC key generation test
+        run: make keygen-test
+
       # End-to-end check of --benchmark on the runner's GPU: every result is
       # compared with a CPU fingerprint, and a mismatch exits with 1.
       - name: Benchmark smoke test
@@ -63,8 +66,16 @@ jobs:
           retention-days: 14
 
   cuda:
-    name: CUDA compile check
-    runs-on: ubuntu-24.04
+    name: CUDA compile check (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     container:
       image: nvidia/cuda:12.9.1-devel-ubuntu24.04
@@ -139,6 +150,12 @@ jobs:
           PKG_CONFIG_PATH: /opt/gcrypt/lib/pkgconfig
         run: make host-test GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)"
 
+      # ECC key pairs must be byte-identical to libgcrypt's own key generation.
+      - name: ECC key generation test
+        env:
+          PKG_CONFIG_PATH: /opt/gcrypt/lib/pkgconfig
+        run: make keygen-test GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)"
+
       # Compile the kernel with NVRTC for Turing to Blackwell (7 targets, 2
       # kernels each) and fail on any compile error, register spill or stack
       # use. Full-length patterns keep every state word live, which is the
@@ -174,7 +191,7 @@ jobs:
       - name: Package Linux build (static NVRTC)
         run: |
           install -s -m 755 gpg-fingerprint-filter-gpu \
-            gpg-fingerprint-filter-gpu-linux-x86_64
+            gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}
 
       # Second variant: same objects, relinked against the shared NVRTC.
       # Much smaller, but needs libnvrtc.so.12 (CUDA 12 runtime) installed.
@@ -200,22 +217,22 @@ jobs:
             exit 1
           fi
           install -s -m 755 gpg-fingerprint-filter-gpu \
-            gpg-fingerprint-filter-gpu-linux-x86_64-shared-nvrtc
-          ls -l gpg-fingerprint-filter-gpu-linux-x86_64*
+            gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}-shared-nvrtc
+          ls -l gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}*
 
       - name: Upload Linux build (static NVRTC)
         uses: actions/upload-artifact@v4
         with:
-          name: gpg-fingerprint-filter-gpu-linux-x86_64
-          path: gpg-fingerprint-filter-gpu-linux-x86_64
+          name: gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}
+          path: gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}
           if-no-files-found: error
           retention-days: 14
 
       - name: Upload Linux build (shared NVRTC)
         uses: actions/upload-artifact@v4
         with:
-          name: gpg-fingerprint-filter-gpu-linux-x86_64-shared-nvrtc
-          path: gpg-fingerprint-filter-gpu-linux-x86_64-shared-nvrtc
+          name: gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}-shared-nvrtc
+          path: gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}-shared-nvrtc
           if-no-files-found: error
           retention-days: 14
 
@@ -226,15 +243,15 @@ jobs:
         run: |
           mkdir -p cuda-tools
           install -s -m 755 cuda-correctness-test cuda-benchmark cuda-tools/
-          tar -C cuda-tools -cJf gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz \
+          tar -C cuda-tools -cJf gpg-fingerprint-filter-cuda-tests-linux-${{ matrix.arch }}.tar.xz \
             cuda-correctness-test cuda-benchmark
-          ls -l gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz
+          ls -l gpg-fingerprint-filter-cuda-tests-linux-${{ matrix.arch }}.tar.xz
 
       - name: Upload CUDA test tools
         uses: actions/upload-artifact@v4
         with:
-          name: gpg-fingerprint-filter-cuda-tests-linux-x86_64
-          path: gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz
+          name: gpg-fingerprint-filter-cuda-tests-linux-${{ matrix.arch }}
+          path: gpg-fingerprint-filter-cuda-tests-linux-${{ matrix.arch }}.tar.xz
           if-no-files-found: error
           retention-days: 14
 
@@ -263,6 +280,9 @@ jobs:
             release-assets/gpg-fingerprint-filter-gpu-linux-x86_64 \
             release-assets/gpg-fingerprint-filter-gpu-linux-x86_64-shared-nvrtc \
             release-assets/gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz \
+            release-assets/gpg-fingerprint-filter-gpu-linux-aarch64 \
+            release-assets/gpg-fingerprint-filter-gpu-linux-aarch64-shared-nvrtc \
+            release-assets/gpg-fingerprint-filter-cuda-tests-linux-aarch64.tar.xz \
             release-assets/gpg-fingerprint-filter-gpu-macos-arm64.tar.gz \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \

@@ -15,6 +15,8 @@ FLAGS="-O2 -std=c++14 -I. -Itests ${INC:-}"
 $CXX $FLAGS -o "$out/cuda-kernel-source" tests/cuda_kernel_source_main.cpp cuda_kernel_source.cpp
 $CXX $FLAGS -c -o "$out/gpg_helper.o" gpg_helper.cpp
 $CXX $FLAGS -c -o "$out/cuda_kernel_source.o" cuda_kernel_source.cpp
+$CXX $FLAGS -c -o "$out/ecc_keys.o" ecc_keys.cpp
+$CXX $FLAGS -c -o "$out/key_secret_stream.o" key_secret_stream.cpp
 
 # Patterns cover: literals, variables, groups, repeats, alternatives, a
 # pattern that is always true, one that is effectively never true, and a
@@ -28,7 +30,8 @@ for version in 4 5; do
         "$out/cuda-kernel-source" "$version" "$pattern" > "$src"
         $CXX $FLAGS -w -DGENERATED_KERNEL="\"$PWD/$src\"" -DTEST_PATTERN="\"$pattern\"" \
             -o "$out/test_$n" tests/cuda_kernel_host_test.cpp \
-            "$out/gpg_helper.o" "$out/cuda_kernel_source.o" ${GCRYPT_LIBS:-} -lpthread
+            "$out/gpg_helper.o" "$out/cuda_kernel_source.o" "$out/ecc_keys.o" \
+            "$out/key_secret_stream.o" ${GCRYPT_LIBS:-} -lpthread
         "$out/test_$n"
     done
 done

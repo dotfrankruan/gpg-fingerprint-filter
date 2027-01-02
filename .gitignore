@@ -17,3 +17,4 @@ cuda-correctness-test
 cuda-benchmark
 cuda-kernel-report
 build-cubin/
+ecc-keys-test

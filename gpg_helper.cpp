@@ -1,4 +1,6 @@
 #include "gpg_helper.hpp"
+#include "ecc_keys.hpp"
+#include "key_secret_stream.hpp"
 
 #include <csignal>
 #include <fstream>
@@ -26,13 +28,11 @@ static std::vector<uint8_t> load_key_param(const sexp_ptr &key, char name) {
     return ret;
 }
 
-#if GCRYPT_VERSION_NUMBER >= 0x010c00
 static void wipe_buffer(std::vector<uint8_t> &buf) {
     volatile uint8_t *p = buf.data();
     for (size_t i = 0; i < buf.size(); i++)
         p[i] = 0;
 }
-#endif
 
 // ML-KEM-768+X25519 (RFC 9980, algorithm 35). Both components are stored as
 // fixed-length octet strings without MPI length headers: the public key is
@@ -42,16 +42,24 @@ static void generate_mlkem768_x25519(
         std::vector<std::vector<uint8_t>> &public_params,
         std::vector<std::vector<uint8_t>> &private_params) {
 #if GCRYPT_VERSION_NUMBER >= 0x010c00
+    // Secrets come from KeySecretStream (see key_secret_stream.hpp).
+    KeySecretStream &stream = KeySecretStream::for_this_thread();
+
+    // X25519: native little-endian secret with the usual clamping (the same
+    // as libgcrypt's raw X25519 key pairs), public key = X25519(secret, 9).
     std::vector<uint8_t> x25519_pub(GCRY_KEM_ECC_X25519_PUBKEY_LEN);
     std::vector<uint8_t> x25519_sec(GCRY_KEM_ECC_X25519_SECKEY_LEN);
-    GCRY_CALL(gcry_kem_keypair, GCRY_KEM_RAW_X25519,
-              x25519_pub.data(), x25519_pub.size(),
-              x25519_sec.data(), x25519_sec.size());
+    stream.next(x25519_sec.data(), x25519_sec.size());
+    x25519_sec[0] &= 0xf8;
+    x25519_sec[31] &= 0x7f;
+    x25519_sec[31] |= 0x40;
+    GCRY_CALL(gcry_ecc_mul_point, GCRY_ECC_CURVE25519,
+              x25519_pub.data(), x25519_sec.data(), nullptr);
 
     // RFC 9980 stores the ML-KEM secret key in seed format, so pick the
     // seed here and let libgcrypt expand it.
     std::vector<uint8_t> mlkem_seed(2 * GCRY_KEM_MLKEM_RANDOM_LEN);
-    gcry_randomize(mlkem_seed.data(), mlkem_seed.size(), GCRY_VERY_STRONG_RANDOM);
+    stream.next(mlkem_seed.data(), mlkem_seed.size());
 
     std::vector<uint8_t> mlkem_pub(GCRY_KEM_MLKEM768_PUBKEY_LEN);
     std::vector<uint8_t> mlkem_expanded(GCRY_KEM_MLKEM768_SECKEY_LEN);
@@ -126,6 +134,21 @@ GPGKey::GPGKey(const std::string &algorithm) {
 
     if (pk_algo == PK_MLKEM768_X25519) {
         generate_mlkem768_x25519(public_params, private_params);
+        return;
+    }
+
+    if (is_ecc_algorithm(algorithm)) {
+        // The public key is computed by libgcrypt from a secret drawn from
+        // KeySecretStream; the encoding matches gcry_pk_genkey's exactly
+        // (tests/ecc_keys_test.cpp).
+        std::vector<uint8_t> d = ecc_random_secret(algorithm);
+        EccKeyParams key = ecc_key_from_secret(algorithm, d);
+        wipe_buffer(d);
+        public_params.push_back(curve_oid);
+        public_params.push_back(std::move(key.q));
+        if (pk_algo == PK_ECDH)
+            public_params.push_back({0x03, 0x01, 0x08, 0x07});
+        private_params.push_back(std::move(key.d));
         return;
     }
 
