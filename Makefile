@@ -10,7 +10,7 @@ ifeq ($(UNAME_S),Darwin)
 CXX = clang++
 CXXFLAGS = $(COMMON_FLAGS) $(WARNING_FLAGS) -fobjc-arc
 LIBS = $(GCRYPT_LIBS) -framework Foundation -framework Metal
-OBJS = gpu_backend_metal.o gpg_helper.o
+OBJS = gpu_backend_metal.o gpg_helper.o benchmark.o
 METAL = xcrun -sdk macosx metal
 METALLIB = xcrun -sdk macosx metallib
 
@@ -24,6 +24,9 @@ gpu_backend_metal.o: gpu_backend_metal.mm gpu_backend.hpp hash_schedule.hpp
 	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
 
 gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
+	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
+
+benchmark.o: benchmark.cpp benchmark.hpp gpg_helper.hpp gpu_backend.hpp
 	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
 
 gpg-fingerprint-filter-gpu: main.cpp $(OBJS) fingerprint_metal.metallib
@@ -52,7 +55,7 @@ else
 NVRTC_LIBS = -lnvrtc
 endif
 LIBS = $(GCRYPT_LIBS) $(NVRTC_LIBS) -lcuda
-OBJS = gpu_backend_cuda.o key_test.o key_test_pattern.o cuda_kernel_source.o gpg_helper.o
+OBJS = gpu_backend_cuda.o key_test.o key_test_pattern.o cuda_kernel_source.o gpg_helper.o benchmark.o
 CUDA_HEADERS = key_test.hpp gpu_backend.hpp cuda_kernel_source.hpp error_check.hpp
 
 gpu_backend_cuda.o: gpu_backend_cuda.cpp $(CUDA_HEADERS)
@@ -68,6 +71,9 @@ cuda_kernel_source.o: cuda_kernel_source.cpp cuda_kernel_source.hpp cuda_search_
 	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
 
 gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
+	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
+
+benchmark.o: benchmark.cpp benchmark.hpp gpg_helper.hpp gpu_backend.hpp
 	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
 
 gpg-fingerprint-filter-gpu: main.cpp $(OBJS)

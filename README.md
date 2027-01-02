@@ -170,8 +170,32 @@ $ ./gpg-fingerprint-filter-gpu --help
   -j, --gpg-thread <N>        Number of threads to generate keys [default: # of CPUs]
   -m, --batch-mode <Y/N>      Continue after a match is found [default: N]
       --device-info           Initialize the GPU backend and print the device
+      --benchmark [SECONDS]   Measure key generation and GPU speed for every algorithm
   -h, --help
 ```
+
+### Benchmark
+
+`--benchmark` measures every key algorithm, or only the one given with `-a`,
+using the same GPU backend and `-t`, `-w` and `-j` settings as a search:
+
+```sh
+./gpg-fingerprint-filter-gpu --benchmark            # 3 s per phase
+./gpg-fingerprint-filter-gpu --benchmark 10 -a mlkem768x25519-gnupg -w 256
+```
+
+For each algorithm it prints:
+
+- **keygen keys/s:** keys generated per second on the CPU by `-j` threads.
+- **GPU search keys/s and hashes/s:** how fast the GPU tests every candidate
+  timestamp of a pre-generated key. This includes the upload and readback.
+- **combined hashes/s:** the speed a real search reaches, which is whichever
+  of the two is slower. The last column says which one limits it. For RSA it
+  is usually key generation.
+
+During the run, the pattern is the full fingerprint of one key at a known
+timestamp. Every GPU result is checked against a CPU fingerprint, and a
+wrong result is reported as `GPU RESULT MISMATCH` (exit code 1).
 
 Use `./gpg-fingerprint-filter-gpu --help` to see platform-specific defaults.
 

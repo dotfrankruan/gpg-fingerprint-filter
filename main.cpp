@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <csignal>
+#include <cctype>
 #include <cstring>
 #include <cstdint>
 #include <thread>
@@ -14,6 +15,7 @@ extern "C" {
 
 #include "gpu_backend.hpp"
 #include "gpg_helper.hpp"
+#include "benchmark.hpp"
 
 volatile sig_atomic_t cleanup_flag = 0;
 
@@ -126,6 +128,10 @@ void print_help(std::map<std::string, std::string> arg_map) {
            "N");
     printf("      --device-info           "
            "Initialize the GPU backend and print the selected device\n");
+    printf("      --benchmark [SECONDS]   "
+           "Measure key generation and GPU speed for every algorithm\n"
+           "                              "
+           "(or only -a ALGO), with the -t/-w/-j settings [default: 3 s]\n");
     printf("  -h, --help\n");
 }
 
@@ -156,6 +162,9 @@ int main(int argc, char* argv[]) {
 
     auto arg_map = arg_map_default;
     std::string next_key = "";
+    bool benchmark = false;
+    bool algorithm_given = false;
+    double benchmark_seconds = 3.0;
 
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -178,7 +187,16 @@ int main(int argc, char* argv[]) {
 
         if (next_key != "") {
             arg_map[next_key] = arg;
+            algorithm_given |= next_key == "algorithm";
             next_key = "";
+            continue;
+        }
+
+        if (arg == "--benchmark") {
+            benchmark = true;
+            // optional number of seconds per phase
+            if (i + 1 < argc && std::isdigit(static_cast<unsigned char>(argv[i + 1][0])))
+                benchmark_seconds = std::stod(argv[++i]);
             continue;
         }
 
@@ -203,6 +221,21 @@ int main(int argc, char* argv[]) {
                 print_help(arg_map_default);
                 return EXIT_FAILURE;
             }
+        }
+    }
+
+    if (benchmark) {
+        try {
+            BenchmarkConfig bench;
+            bench.algorithm = algorithm_given ? arg_map.at("algorithm") : "";
+            bench.time_offset = std::stoul(arg_map.at("time-offset"));
+            bench.thread_per_block = std::stoul(arg_map.at("thread-per-block"));
+            bench.gpg_thread = std::stoul(arg_map.at("gpg-thread"));
+            bench.seconds = benchmark_seconds;
+            return run_benchmark(bench);
+        } catch (const std::exception &e) {
+            std::cerr << e.what() << std::endl;
+            return EXIT_FAILURE;
         }
     }
 
