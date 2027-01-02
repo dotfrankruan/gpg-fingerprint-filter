@@ -1,0 +1,160 @@
+#version 450
+// Vulkan compute version of the fingerprint search (see
+// cuda_search_kernel.cuh for the design). Precompiled to SPIR-V at build
+// time, so the pattern is checked from data (like the Metal backend)
+// rather than compiled into the shader.
+//
+// Specialization constants: 0 = workgroup size, 1 = 1 for v5 (SHA-256).
+//
+// Bindings:
+//   0  key:      block 0 (16 words), then W[t] + K[t] of later blocks
+//               (80 words per block for SHA-1, 64 for SHA-256)
+//   1  pattern:  [0] = number of alternatives A; [1 .. A+1] = first
+//               constraint of each alternative (A+1 entries); then 3 words
+//               per constraint: digit, value, is_literal
+//   2  result:   smallest matching candidate index (host resets it to ~0u)
+
+layout(local_size_x_id = 0) in;
+layout(constant_id = 1) const uint SHA256 = 0u;
+
+layout(std430, binding = 0) readonly buffer Key { uint key[]; };
+layout(std430, binding = 1) readonly buffer Pattern { uint pattern[]; };
+layout(std430, binding = 2) buffer Result { uint result; };
+
+layout(push_constant) uniform Params {
+    uint key_time0;   // candidate i tests creation time key_time0 - i
+    uint n_blocks;
+    uint count;       // number of candidates
+    uint base;        // index of this dispatch's first candidate
+} pc;
+
+const uint K256[64] = uint[64](
+    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u);
+
+uint rotl(uint x, uint n) { return (x << n) | (x >> (32u - n)); }
+uint rotr(uint x, uint n) { return (x >> n) | (x << (32u - n)); }
+
+uint w[16];
+uint h[8];
+
+void sha1_round(uint i, uint wk, inout uint a, inout uint b, inout uint c, inout uint d, inout uint e) {
+    uint f;
+    if (i < 20u)
+        f = d ^ (b & (c ^ d));
+    else if (i < 40u || i >= 60u)
+        f = b ^ c ^ d;
+    else
+        f = (b & c) | (d & (b | c));
+    uint t = rotl(a, 5u) + f + e + wk;
+    e = d; d = c; c = rotl(b, 30u); b = a; a = t;
+}
+
+uint sha1_k(uint i) {
+    return i < 20u ? 0x5A827999u : i < 40u ? 0x6ED9EBA1u : i < 60u ? 0x8F1BBCDCu : 0xCA62C1D6u;
+}
+
+void sha256_round(uint wk, inout uint a, inout uint b, inout uint c, inout uint d,
+                  inout uint e, inout uint f, inout uint g, inout uint hh) {
+    uint t1 = hh + (rotr(e, 6u) ^ rotr(e, 11u) ^ rotr(e, 25u)) + (g ^ (e & (f ^ g))) + wk;
+    uint t2 = (rotr(a, 2u) ^ rotr(a, 13u) ^ rotr(a, 22u)) + ((a & b) | (c & (a | b)));
+    hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+}
+
+void hash_sha1() {
+    h[0] = 0x67452301u; h[1] = 0xEFCDAB89u; h[2] = 0x98BADCFEu; h[3] = 0x10325476u; h[4] = 0xC3D2E1F0u;
+    uint a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+    for (uint i = 0u; i < 80u; i++) {
+        uint wi;
+        if (i < 16u) {
+            wi = w[i];
+        } else {
+            wi = rotl(w[(i - 3u) & 15u] ^ w[(i - 8u) & 15u] ^ w[(i - 14u) & 15u] ^ w[i & 15u], 1u);
+            w[i & 15u] = wi;
+        }
+        sha1_round(i, wi + sha1_k(i), a, b, c, d, e);
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+    for (uint block = 1u; block < pc.n_blocks; block++) {
+        uint base = 16u + (block - 1u) * 80u;
+        a = h[0]; b = h[1]; c = h[2]; d = h[3]; e = h[4];
+        for (uint i = 0u; i < 80u; i++)
+            sha1_round(i, key[base + i], a, b, c, d, e);
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+    }
+}
+
+void hash_sha256() {
+    h[0] = 0x6a09e667u; h[1] = 0xbb67ae85u; h[2] = 0x3c6ef372u; h[3] = 0xa54ff53au;
+    h[4] = 0x510e527fu; h[5] = 0x9b05688cu; h[6] = 0x1f83d9abu; h[7] = 0x5be0cd19u;
+    uint a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+    for (uint i = 0u; i < 64u; i++) {
+        uint wi;
+        if (i < 16u) {
+            wi = w[i];
+        } else {
+            uint w15 = w[(i - 15u) & 15u], w2 = w[(i - 2u) & 15u];
+            wi = w[i & 15u] + w[(i - 7u) & 15u] +
+                 (rotr(w15, 7u) ^ rotr(w15, 18u) ^ (w15 >> 3u)) +
+                 (rotr(w2, 17u) ^ rotr(w2, 19u) ^ (w2 >> 10u));
+            w[i & 15u] = wi;
+        }
+        sha256_round(wi + K256[i], a, b, c, d, e, f, g, hh);
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    for (uint block = 1u; block < pc.n_blocks; block++) {
+        uint base = 16u + (block - 1u) * 64u;
+        a = h[0]; b = h[1]; c = h[2]; d = h[3]; e = h[4]; f = h[5]; g = h[6]; hh = h[7];
+        for (uint i = 0u; i < 64u; i++)
+            sha256_round(key[base + i], a, b, c, d, e, f, g, hh);
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+}
+
+uint nibble(uint digit) {
+    return (h[digit >> 3u] >> (28u - 4u * (digit & 7u))) & 0xFu;
+}
+
+bool matches() {
+    uint alts = pattern[0];
+    uint constraints = 2u + alts;
+    for (uint j = 0u; j < alts; j++) {
+        bool ok = true;
+        for (uint k = pattern[1u + j]; k < pattern[2u + j]; k++) {
+            uint at = constraints + 3u * k;
+            uint rhs = pattern[at + 2u] != 0u ? pattern[at + 1u] : nibble(pattern[at + 1u]);
+            if (nibble(pattern[at]) != rhs) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok)
+            return true;
+    }
+    return false;
+}
+
+void main() {
+    uint index = pc.base + gl_GlobalInvocationID.x;
+    if (index >= pc.count)
+        return;
+    uint t = pc.key_time0 - index;
+    for (uint i = 0u; i < 16u; i++)
+        w[i] = key[i];
+    if (SHA256 == 0u) {
+        w[1] = t;
+        hash_sha1();
+    } else {
+        w[1] = (w[1] & 0xFFFF0000u) | (t >> 16u);
+        w[2] = (t << 16u) | (w[2] & 0x0000FFFFu);
+        hash_sha256();
+    }
+    if (matches())
+        atomicMin(result, index);
+}

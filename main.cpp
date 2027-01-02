@@ -16,6 +16,7 @@ extern "C" {
 #include "gpu_backend.hpp"
 #include "gpg_helper.hpp"
 #include "benchmark.hpp"
+#include "backends.hpp"
 
 volatile sig_atomic_t cleanup_flag = 0;
 
@@ -52,6 +53,7 @@ int _main(const Config &conf) {
         num_block, thread_per_block, conf.base_time,
         gnupg_v5 ? FingerprintKind::V5 : FingerprintKind::V4);
     manager->load_patterns(conf.pattern);
+    printf("Backend: %s\n", manager->device_name().c_str());
 
     unsigned long long count = 0ULL;
     auto t0 = std::chrono::steady_clock::now();
@@ -126,8 +128,14 @@ void print_help(std::map<std::string, std::string> arg_map) {
     printf("  -m, --batch-mode <Y/N>      "
            "Continue to generate keys even if a match is found [default: %s]\n",
            "N");
+    printf("      --backend <NAME>        "
+           "Search backend [default: auto]; see --list-backends\n");
+    printf("      --device <N>            "
+           "Device index within the backend [default: 0]\n");
+    printf("      --list-backends         "
+           "List the backends in this build and their devices\n");
     printf("      --device-info           "
-           "Initialize the GPU backend and print the selected device\n");
+           "Initialize the backend and print the selected device\n");
     printf("      --benchmark [SECONDS]   "
            "Measure key generation and GPU speed for every algorithm\n"
            "                              "
@@ -163,6 +171,11 @@ int main(int argc, char* argv[]) {
     auto arg_map = arg_map_default;
     std::string next_key = "";
     bool benchmark = false;
+    bool device_info = false;
+    bool list_backends = false;
+    std::string backend_name = "auto";
+    std::string backend_device = "0";
+    std::string *next_string = nullptr;
     bool algorithm_given = false;
     double benchmark_seconds = 3.0;
 
@@ -174,15 +187,27 @@ int main(int argc, char* argv[]) {
             return 0;
         }
 
+        if (next_string != nullptr) {
+            *next_string = arg;
+            next_string = nullptr;
+            continue;
+        }
+
         if (arg == "--device-info") {
-            try {
-                auto backend = make_gpu_backend(1, 1, time(NULL));
-                printf("GPU device: %s\n", backend->device_name().c_str());
-                return 0;
-            } catch (const std::runtime_error &e) {
-                std::cerr << e.what() << std::endl;
-                return EXIT_FAILURE;
-            }
+            device_info = true;
+            continue;
+        }
+        if (arg == "--list-backends") {
+            list_backends = true;
+            continue;
+        }
+        if (arg == "--backend") {
+            next_string = &backend_name;
+            continue;
+        }
+        if (arg == "--device") {
+            next_string = &backend_device;
+            continue;
         }
 
         if (next_key != "") {
@@ -221,6 +246,46 @@ int main(int argc, char* argv[]) {
                 print_help(arg_map_default);
                 return EXIT_FAILURE;
             }
+        }
+    }
+
+    try {
+        select_backend(backend_name, std::stoi(backend_device));
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << std::endl;
+        return EXIT_FAILURE;
+    }
+
+    if (list_backends) {
+        for (auto &name: compiled_backends()) {
+            printf("%s\n", name.c_str());
+            std::vector<std::string> devices;
+            try {
+                if (name == "opencl")
+                    devices = list_opencl_devices();
+                else if (name == "vulkan")
+                    devices = list_vulkan_devices();
+                else {
+                    select_backend(name, 0);
+                    devices.push_back(make_gpu_backend(1, 1, time(NULL))->device_name());
+                }
+            } catch (const std::exception &e) {
+                printf("  unavailable: %s\n", e.what());
+            }
+            for (std::size_t i = 0; i < devices.size(); i++)
+                printf("  device %zu: %s\n", i, devices[i].c_str());
+        }
+        return 0;
+    }
+
+    if (device_info) {
+        try {
+            auto backend = make_gpu_backend(1, 1, time(NULL));
+            printf("GPU device: %s\n", backend->device_name().c_str());
+            return 0;
+        } catch (const std::runtime_error &e) {
+            std::cerr << e.what() << std::endl;
+            return EXIT_FAILURE;
         }
     }
 

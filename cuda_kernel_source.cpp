@@ -24,8 +24,14 @@ u32 cuda_key_table_words(FingerprintKind kind) {
 // One alternative of the pattern syntax, unchanged from the original CUDA
 // backend: hex digits are literals, other letters are variables, "(...)"
 // groups, "{N}" repeats the previous symbol or group. The pattern matches
-// the end of the fingerprint. Returns "" if the pattern is invalid.
-static std::string compile_single_pattern(const std::string &pattern, int digits) {
+// the end of the fingerprint.
+//
+// On success, SYMBOLS gets one entry per pattern digit (the last one
+// matching the last fingerprint digit): literal hex digit D as D - 100, a
+// variable as the index of its first occurrence. Returns false if the
+// pattern is invalid.
+static bool parse_single_pattern(const std::string &pattern, int digits,
+                                 std::vector<int> &symbols) {
     std::vector<int> tmp_out;
     std::map<char, int> symbol_map;
 
@@ -44,7 +50,7 @@ static std::string compile_single_pattern(const std::string &pattern, int digits
                 if (bra == -1)
                     bra = tmp_out.size();
                 else
-                    return "";
+                    return false;
 
                 break;
             };
@@ -52,7 +58,7 @@ static std::string compile_single_pattern(const std::string &pattern, int digits
                 if (bra != -1)
                     ket = tmp_out.size();
                 else
-                    return "";
+                    return false;
 
                 break;
             }
@@ -60,7 +66,7 @@ static std::string compile_single_pattern(const std::string &pattern, int digits
                 unsigned long num = strtoul(++p, (char**)&p, 10);
 
                 if (*p != '}' || num == 0)
-                    return "";
+                    return false;
 
                 int i0, i1;
                 if (ket == -1) {
@@ -72,14 +78,14 @@ static std::string compile_single_pattern(const std::string &pattern, int digits
                     bra = ket = -1;
                 }
                 if (i0 < 0)
-                    return "";  // "{N}" with nothing before it
+                    return false;  // "{N}" with nothing before it
 
                 for (unsigned long i = 0; i < num - 1; i++)
                     for (int j = i0; j < i1; j++)
                         tmp_out.push_back(tmp_out[j]);
 
                 if (tmp_out.size() > static_cast<size_t>(digits))
-                    return "";
+                    return false;
 
                 break;
             }
@@ -92,7 +98,7 @@ static std::string compile_single_pattern(const std::string &pattern, int digits
 
                     tmp_out.push_back(symbol_map[symbol]);
                 } else
-                    return "";
+                    return false;
 
                 if (ket != -1)
                     bra = ket = -1;
@@ -102,7 +108,17 @@ static std::string compile_single_pattern(const std::string &pattern, int digits
 
     int offset = digits - static_cast<int>(tmp_out.size());
     if ((offset < 0) || (bra != -1 && ket == -1))
+        return false;
+    symbols = tmp_out;
+    return true;
+}
+
+
+static std::string compile_single_pattern(const std::string &pattern, int digits) {
+    std::vector<int> tmp_out;
+    if (!parse_single_pattern(pattern, digits, tmp_out))
         return "";
+    int offset = digits - static_cast<int>(tmp_out.size());
 
     // Digit i of the pattern is fingerprint digit i + offset. A variable's
     // first occurrence is free; later ones must equal it.
@@ -147,6 +163,35 @@ std::string cuda_pattern_expression(const std::string &input, int digits) {
         begin = end + 1;
     }
     return expression;
+}
+
+std::vector<PatternAlternative> pattern_constraints(const std::string &input, int digits) {
+    std::vector<PatternAlternative> out;
+    std::string::size_type begin = 0;
+    while (true) {
+        auto end = input.find('|', begin);
+        auto pattern = input.substr(begin, end == std::string::npos ? end : end - begin);
+        std::vector<int> symbols;
+        if (!parse_single_pattern(pattern, digits, symbols))
+            throw std::runtime_error("invalid fingerprint pattern: " + pattern);
+        const int offset = digits - static_cast<int>(symbols.size());
+        PatternAlternative alt;
+        for (int i = 0; i < static_cast<int>(symbols.size()); i++) {
+            int item = symbols[i];
+            if (item == i)
+                continue;   // first occurrence of a variable: no constraint
+            PatternConstraint c;
+            c.digit = static_cast<u32>(i + offset);
+            c.is_literal = item < 0;
+            c.value = item < 0 ? static_cast<u32>(item + 100) : static_cast<u32>(item + offset);
+            alt.push_back(c);
+        }
+        out.push_back(alt);
+        if (end == std::string::npos)
+            break;
+        begin = end + 1;
+    }
+    return out;
 }
 
 std::string cuda_search_kernel_source(const std::string &patterns, FingerprintKind kind) {

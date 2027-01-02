@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include "gpu_backend.hpp"
+#include "backends.hpp"
 #include "hash_schedule.hpp"
 
 #include <algorithm>
@@ -247,8 +247,10 @@ public:
         pipeline_ = [device_ newComputePipelineStateWithFunction:function error:&error];
         if (pipeline_ == nil)
             throw metal_error("failed to create Metal compute pipeline", error);
-        if (thread_per_group_ > [pipeline_ maxTotalThreadsPerThreadgroup])
-            throw std::runtime_error("threadgroup size exceeds the Metal device limit");
+        // Reduce the threadgroup to the pipeline's limit (like the Vulkan and
+        // OpenCL backends); the total number of candidates is unchanged.
+        thread_per_group_ = std::min<u32>(
+            thread_per_group_, static_cast<u32>([pipeline_ maxTotalThreadsPerThreadgroup]));
 
         result_buffer_ = [device_ newBufferWithLength:sizeof(u32)
                                               options:MTLResourceStorageModeShared];
@@ -361,11 +363,9 @@ public:
     }
 };
 
-std::unique_ptr<GpuBackend> make_gpu_backend(
-        int n_block,
-        int thread_per_block,
-        unsigned long base_time,
-        FingerprintKind kind) {
+std::unique_ptr<GpuBackend> make_metal_backend(const BackendArgs &a) {
+    if (a.device != 0)
+        throw std::runtime_error("the Metal backend uses the system default GPU (device 0)");
     return std::unique_ptr<GpuBackend>(
-        new MetalManager(n_block, thread_per_block, base_time, kind));
+        new MetalManager(a.n_block, a.thread_per_block, a.base_time, a.kind));
 }

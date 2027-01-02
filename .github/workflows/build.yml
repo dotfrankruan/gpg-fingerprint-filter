@@ -47,6 +47,9 @@ jobs:
       - name: ECC key generation test
         run: make keygen-test
 
+      - name: CPU backend tests
+        run: make cpu-test
+
       # End-to-end check of --benchmark on the runner's GPU: every result is
       # compared with a CPU fingerprint, and a mismatch exits with 1.
       - name: Benchmark smoke test
@@ -66,7 +69,7 @@ jobs:
           retention-days: 14
 
   cuda:
-    name: CUDA compile check (${{ matrix.arch }})
+    name: Linux (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
@@ -84,6 +87,9 @@ jobs:
       # The hosted runner has no NVIDIA driver. The toolkit's stub library is
       # sufficient for linking this compile-only check.
       LIBRARY_PATH: /usr/local/cuda/lib64/stubs:/usr/local/cuda/lib64
+      # Release builds include every Linux backend. OpenCL and Vulkan are
+      # loaded at run time, so they add no run-time dependency.
+      BACKENDS: cuda vulkan opencl cpu
 
     steps:
       - name: Check out source
@@ -93,7 +99,9 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            bzip2 ca-certificates curl file make pkg-config xz-utils
+            bzip2 ca-certificates curl file make pkg-config xz-utils \
+            libvulkan-dev glslang-tools mesa-vulkan-drivers \
+            ocl-icd-libopencl1 pocl-opencl-icd
 
       # Ubuntu 24.04 ships libgcrypt 1.10, but the ML-KEM key types need
       # 1.12 or newer. Build libgpg-error and libgcrypt from the signed
@@ -128,13 +136,14 @@ jobs:
           make STATIC_NVRTC=1 \
             GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)" \
             gpg-fingerprint-filter-gpu nvrtc-smoke-test cuda-kernel-report \
-            cuda-correctness-test cuda-benchmark
+            cuda-correctness-test cuda-benchmark backend-correctness-test
+          ./gpg-fingerprint-filter-gpu --list-backends
 
       - name: Check libgcrypt and NVRTC are linked statically
         run: |
           ldd gpg-fingerprint-filter-gpu || true
-          if ldd gpg-fingerprint-filter-gpu | grep -q 'libgcrypt\|libgpg-error\|libnvrtc'; then
-            echo "libgcrypt or NVRTC is linked dynamically" >&2
+          if ldd gpg-fingerprint-filter-gpu | grep -q 'libgcrypt\|libgpg-error\|libnvrtc\|libcuda'; then
+            echo "libgcrypt or NVRTC is linked dynamically, or libcuda is linked" >&2
             exit 1
           fi
 
@@ -142,6 +151,22 @@ jobs:
       # here even without an NVIDIA GPU or driver.
       - name: NVRTC smoke test
         run: ./nvrtc-smoke-test
+
+      # Every non-CUDA backend on real drivers against the CPU reference:
+      # the CPU backends (each instruction set), OpenCL on PoCL and Vulkan on
+      # Mesa lavapipe (both CPU implementations of the APIs).
+      - name: Backend correctness tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./backend-correctness-test cpu-scalar
+          ./backend-correctness-test cpu-simd
+          if [ "${{ matrix.arch }}" = x86_64 ]; then
+            FPR_CPU_ISA=avx2 ./backend-correctness-test cpu-simd
+            FPR_CPU_ISA=sse2 ./backend-correctness-test cpu-simd
+          fi
+          ./backend-correctness-test opencl
+          ./backend-correctness-test vulkan
 
       # The fused search kernel, compiled as plain C++, against libgcrypt and
       # a std::regex pattern reference.
@@ -218,7 +243,35 @@ jobs:
           fi
           install -s -m 755 gpg-fingerprint-filter-gpu \
             gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}-shared-nvrtc
+
+      # Third variant without CUDA: Vulkan, OpenCL and CPU only. Needs
+      # neither the NVIDIA driver nor CUDA (e.g. Raspberry Pi, AMD, Intel).
+      - name: Build portable Linux build (no CUDA)
+        env:
+          PKG_CONFIG_PATH: /opt/gcrypt/lib/pkgconfig
+        run: |
+          rm -f gpg-fingerprint-filter-gpu
+          make BACKENDS="vulkan opencl cpu" \
+            GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)" \
+            gpg-fingerprint-filter-gpu
+          ldd gpg-fingerprint-filter-gpu || true
+          if ldd gpg-fingerprint-filter-gpu | grep -q 'libcuda\|libnvrtc\|libgcrypt\|libvulkan\|libOpenCL'; then
+            echo "the portable build must not link CUDA, libgcrypt, Vulkan or OpenCL" >&2
+            exit 1
+          fi
+          ./gpg-fingerprint-filter-gpu --list-backends
+          ./gpg-fingerprint-filter-gpu --benchmark 0.3 -a ed25519 -t 262144 -j 2
+          install -s -m 755 gpg-fingerprint-filter-gpu \
+            gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}-portable
           ls -l gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}*
+
+      - name: Upload portable Linux build
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}-portable
+          path: gpg-fingerprint-filter-gpu-linux-${{ matrix.arch }}-portable
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload Linux build (static NVRTC)
         uses: actions/upload-artifact@v4
@@ -279,9 +332,11 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             release-assets/gpg-fingerprint-filter-gpu-linux-x86_64 \
             release-assets/gpg-fingerprint-filter-gpu-linux-x86_64-shared-nvrtc \
+            release-assets/gpg-fingerprint-filter-gpu-linux-x86_64-portable \
             release-assets/gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz \
             release-assets/gpg-fingerprint-filter-gpu-linux-aarch64 \
             release-assets/gpg-fingerprint-filter-gpu-linux-aarch64-shared-nvrtc \
+            release-assets/gpg-fingerprint-filter-gpu-linux-aarch64-portable \
             release-assets/gpg-fingerprint-filter-cuda-tests-linux-aarch64.tar.xz \
             release-assets/gpg-fingerprint-filter-gpu-macos-arm64.tar.gz \
             --repo "$GITHUB_REPOSITORY" \

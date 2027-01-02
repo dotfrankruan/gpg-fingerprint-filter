@@ -35,6 +35,7 @@ cp "$root/cuda_benchmark.cpp" "$work/baseline/cuda_benchmark.cpp"
   nvcc -o "$work/baseline-benchmark" -O3 -std=c++14 $inc -I. -DCUDA_BENCH_BASELINE \
       cuda_benchmark.cpp gpu_backend_cuda.o key_test.o key_test_sha1.o \
       key_test_pattern.o gpg_helper.o ${GCRYPT_LIBS:-$gcrypt} ${NVRTC_LIBS:--lnvrtc} -lcuda )
+# (The current backend loads libcuda at run time; the original links it.)
 
 echo "== original"
 "$work/baseline-benchmark" --keygen-threads 0 "$@" | tee "$work/original.csv"

@@ -5,20 +5,25 @@
 
 const char *cuGetErrorName_wrapper(CUresult err) {
     const char *msg = nullptr;
-    if (cuGetErrorName(err, &msg) != CUDA_SUCCESS || msg == nullptr)
+    if (CU(cuGetErrorName)(err, &msg) != CUDA_SUCCESS || msg == nullptr)
         return "unknown CUDA error";
     return msg;
 }
 
 CudaManager::CudaManager(int n_block, int thread_per_block, unsigned long base_time,
-                         FingerprintKind kind):
+                         FingerprintKind kind, int device):
         n_block_(n_block), thread_per_block_(thread_per_block), base_time_(base_time),
         kind_(kind) {
     if (n_block <= 0 || thread_per_block <= 0)
         throw std::runtime_error("CUDA launch dimensions must be positive");
 
     CU_CALL(cuInit, 0);
-    CU_CALL(cuDeviceGet, &cu_device, 0);
+    int n_devices = 0;
+    CU_CALL(cuDeviceGetCount, &n_devices);
+    if (device < 0 || device >= n_devices)
+        throw std::runtime_error("CUDA device " + std::to_string(device) + " does not exist (" +
+                                 std::to_string(n_devices) + " found)");
+    CU_CALL(cuDeviceGet, &cu_device, device);
     CU_CALL(cuDevicePrimaryCtxRetain, &cu_context, cu_device);
     CU_CALL(cuCtxSetCurrent, cu_context);
 
@@ -30,21 +35,21 @@ CudaManager::CudaManager(int n_block, int thread_per_block, unsigned long base_t
 }
 
 CudaManager::~CudaManager() {
-    cuCtxSynchronize();
+    CU(cuCtxSynchronize)();
     if (timing_start_ != nullptr)
-        cuEventDestroy(timing_start_);
+        CU(cuEventDestroy)(timing_start_);
     if (timing_stop_ != nullptr)
-        cuEventDestroy(timing_stop_);
+        CU(cuEventDestroy)(timing_stop_);
     if (cu_module != nullptr)
-        cuModuleUnload(cu_module);
+        CU(cuModuleUnload)(cu_module);
     if (cu_result)
-        cuMemFree(cu_result);
+        CU(cuMemFree)(cu_result);
     if (host_key_ != nullptr)
-        cuMemFreeHost(host_key_);
+        CU(cuMemFreeHost)(host_key_);
     if (host_result_ != nullptr)
-        cuMemFreeHost(host_result_);
+        CU(cuMemFreeHost)(host_result_);
     if (cu_context != nullptr)
-        cuDevicePrimaryCtxRelease(cu_device);
+        CU(cuDevicePrimaryCtxRelease)(cu_device);
 }
 
 void CudaManager::wait_for_search() const {
