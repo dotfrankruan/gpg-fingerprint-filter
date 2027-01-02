@@ -17,14 +17,13 @@ across macOS and Apple GPU generations:
 
 ```sh
 brew install pkg-config libgcrypt
-xcodebuild -downloadComponent MetalToolchain
 make
 ./gpg-fingerprint-filter-gpu --device-info
 ```
 
-Tagged releases also provide a prebuilt Apple Silicon archive. It contains both
-the executable and the Metal shader library. Install the runtime dependency,
-download and unpack the latest build, then create a local ad-hoc signature:
+Tagged releases also provide a prebuilt Apple Silicon archive containing the
+executable. Install the runtime dependency, download and unpack the latest
+build, then create a local ad-hoc signature:
 
 ```sh
 brew install libgcrypt
@@ -35,8 +34,7 @@ codesign --force --sign - ./gpg-fingerprint-filter-gpu
 ```
 
 The ad-hoc signature is created locally and does not provide Apple Developer ID
-identity or notarization. Keep `fingerprint_metal.metallib` beside the
-executable.
+identity or notarization.
 
 #### NVIDIA CUDA / Linux
 
@@ -80,14 +78,15 @@ directory, for example `deadbeef ./keys`.
 Requirements:
 
 - An Apple Silicon Mac with Metal support
-- Xcode command-line tools and the Metal Toolchain
+- Xcode command-line tools
 - `pkg-config` and `libgcrypt`
 
-Install the Homebrew dependencies and build:
+The Metal kernel is compiled by macOS at run time, with the search pattern
+built in, so the Metal Toolchain is not needed. Install the Homebrew
+dependencies and build:
 
 ```sh
 brew install pkg-config libgcrypt
-xcodebuild -downloadComponent MetalToolchain
 make
 ```
 
@@ -116,12 +115,7 @@ make benchmark
 ./metal-benchmark 67108864 3
 ```
 
-The executable loads `fingerprint_metal.metallib` from its own directory, so
-the program can be launched from a different working directory as long as the
-two build outputs remain together.
 
-If `metal` reports that the Metal Toolchain is missing even though Xcode is
-installed, rerun `xcodebuild -downloadComponent MetalToolchain`.
 
 ### NVIDIA CUDA / Linux
 
