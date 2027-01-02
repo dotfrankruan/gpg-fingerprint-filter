@@ -57,9 +57,10 @@
 #include "gpg_helper.hpp"
 #include "gpu_backend.hpp"
 #ifndef CUDA_BENCH_BASELINE
-#include "key_test.hpp"
+#include "key_test.hpp"   // CU(): libcuda loaded at run time
 #else
 #include <cuda_runtime_api.h>
+#define CU(f) f            // the original backend links libcuda directly
 #endif
 
 namespace {
@@ -67,7 +68,7 @@ namespace {
 using steady = std::chrono::steady_clock;
 
 #define BENCH_CU(call) do { CUresult r_ = (call); if (r_ != CUDA_SUCCESS) { \
-    const char *m_ = nullptr; cuGetErrorName(r_, &m_); \
+    const char *m_ = nullptr; CU(cuGetErrorName)(r_, &m_); \
     throw std::runtime_error(std::string(#call) + " failed: " + (m_ ? m_ : "?")); } } while (0)
 
 std::vector<std::string> split(const std::string &s) {
@@ -86,7 +87,7 @@ double seconds_since(steady::time_point t) {
 
 size_t free_device_memory() {
     size_t free_bytes = 0, total = 0;
-    BENCH_CU(cuMemGetInfo(&free_bytes, &total));
+    BENCH_CU(CU(cuMemGetInfo)(&free_bytes, &total));
     return free_bytes;
 }
 
@@ -154,22 +155,22 @@ Result run(const std::string &algorithm, int tpb, unsigned long candidates,
 #endif
 
     CUevent start, stop;
-    BENCH_CU(cuEventCreate(&start, CU_EVENT_DEFAULT));
-    BENCH_CU(cuEventCreate(&stop, CU_EVENT_DEFAULT));
+    BENCH_CU(CU(cuEventCreate)(&start, CU_EVENT_DEFAULT));
+    BENCH_CU(CU(cuEventCreate)(&stop, CU_EVENT_DEFAULT));
 
     size_t next = 0;
     auto one_key = [&](bool record) {
         const size_t key_index = next++ % keys.size();
         const auto &packet = keys[key_index];
         auto t0 = steady::now();
-        BENCH_CU(cuEventRecord(start, nullptr));
+        BENCH_CU(CU(cuEventRecord)(start, nullptr));
         backend->test_key(packet);
         u32 found = backend->get_result_time();
-        BENCH_CU(cuEventRecord(stop, nullptr));
+        BENCH_CU(CU(cuEventRecord)(stop, nullptr));
         double host = seconds_since(t0);
-        BENCH_CU(cuEventSynchronize(stop));
+        BENCH_CU(CU(cuEventSynchronize)(stop));
         float gpu = 0;
-        BENCH_CU(cuEventElapsedTime(&gpu, start, stop));
+        BENCH_CU(CU(cuEventElapsedTime)(&gpu, start, stop));
 #ifndef CUDA_BENCH_BASELINE
         float kernel = cuda->last_kernel_ms();
 #else
@@ -207,8 +208,8 @@ Result run(const std::string &algorithm, int tpb, unsigned long candidates,
         one_key(true);
     while (seconds_since(t) < measure_s);
 
-    cuEventDestroy(start);
-    cuEventDestroy(stop);
+    CU(cuEventDestroy)(start);
+    CU(cuEventDestroy)(stop);
     return r;
 }
 
@@ -267,19 +268,19 @@ int main(int argc, char **argv) {
     try {
         // Create the context up front so the memory figures below only count
         // what the backend allocates.
-        BENCH_CU(cuInit(0));
+        BENCH_CU(CU(cuInit)(0));
         CUdevice dev;
         CUcontext ctx;
-        BENCH_CU(cuDeviceGet(&dev, 0));
-        BENCH_CU(cuDevicePrimaryCtxRetain(&ctx, dev));
-        BENCH_CU(cuCtxSetCurrent(ctx));
+        BENCH_CU(CU(cuDeviceGet)(&dev, 0));
+        BENCH_CU(CU(cuDevicePrimaryCtxRetain)(&ctx, dev));
+        BENCH_CU(CU(cuCtxSetCurrent)(ctx));
         char name[256] = {};
-        BENCH_CU(cuDeviceGetName(name, sizeof(name), dev));
+        BENCH_CU(CU(cuDeviceGetName)(name, sizeof(name), dev));
         int major = 0, minor = 0, sms = 0, drv = 0;
-        cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, dev);
-        cuDeviceGetAttribute(&minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, dev);
-        cuDeviceGetAttribute(&sms, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, dev);
-        cuDriverGetVersion(&drv);
+        CU(cuDeviceGetAttribute)(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, dev);
+        CU(cuDeviceGetAttribute)(&minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, dev);
+        CU(cuDeviceGetAttribute)(&sms, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, dev);
+        CU(cuDriverGetVersion)(&drv);
 
 #ifdef CUDA_BENCH_BASELINE
         const char *impl = "original";
@@ -342,7 +343,7 @@ int main(int argc, char **argv) {
                 std::fflush(stdout);
             }
         }
-        cuDevicePrimaryCtxRelease(dev);
+        CU(cuDevicePrimaryCtxRelease)(dev);
     } catch (const std::runtime_error &e) {
         std::fprintf(stderr, "%s\n", e.what());
         return 1;

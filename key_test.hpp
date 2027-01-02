@@ -5,11 +5,11 @@
 #include <vector>
 #include <cstdint>
 
-#include <cuda.h>
+#include "cuda_driver.hpp"
 
 #include "error_check.hpp"
 #include "gpu_backend.hpp"
-#define CU_CALL(func, args...) error_wrapper<CUresult>(#func, (func)(args), CUDA_SUCCESS, cuGetErrorName_wrapper)
+#define CU_CALL(func, args...) error_wrapper<CUresult>(#func, (CU(func))(args), CUDA_SUCCESS, cuGetErrorName_wrapper)
 
 // Resource usage of a compiled search kernel, for benchmarks and diagnostics.
 struct CudaKernelInfo {

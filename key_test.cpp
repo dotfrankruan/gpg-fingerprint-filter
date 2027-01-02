@@ -5,7 +5,7 @@
 
 const char *cuGetErrorName_wrapper(CUresult err) {
     const char *msg = nullptr;
-    if (cuGetErrorName(err, &msg) != CUDA_SUCCESS || msg == nullptr)
+    if (CU(cuGetErrorName)(err, &msg) != CUDA_SUCCESS || msg == nullptr)
         return "unknown CUDA error";
     return msg;
 }
@@ -35,21 +35,21 @@ CudaManager::CudaManager(int n_block, int thread_per_block, unsigned long base_t
 }
 
 CudaManager::~CudaManager() {
-    cuCtxSynchronize();
+    CU(cuCtxSynchronize)();
     if (timing_start_ != nullptr)
-        cuEventDestroy(timing_start_);
+        CU(cuEventDestroy)(timing_start_);
     if (timing_stop_ != nullptr)
-        cuEventDestroy(timing_stop_);
+        CU(cuEventDestroy)(timing_stop_);
     if (cu_module != nullptr)
-        cuModuleUnload(cu_module);
+        CU(cuModuleUnload)(cu_module);
     if (cu_result)
-        cuMemFree(cu_result);
+        CU(cuMemFree)(cu_result);
     if (host_key_ != nullptr)
-        cuMemFreeHost(host_key_);
+        CU(cuMemFreeHost)(host_key_);
     if (host_result_ != nullptr)
-        cuMemFreeHost(host_result_);
+        CU(cuMemFreeHost)(host_result_);
     if (cu_context != nullptr)
-        cuDevicePrimaryCtxRelease(cu_device);
+        CU(cuDevicePrimaryCtxRelease)(cu_device);
 }
 
 void CudaManager::wait_for_search() const {

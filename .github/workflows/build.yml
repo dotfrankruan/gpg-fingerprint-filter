@@ -142,8 +142,8 @@ jobs:
       - name: Check libgcrypt and NVRTC are linked statically
         run: |
           ldd gpg-fingerprint-filter-gpu || true
-          if ldd gpg-fingerprint-filter-gpu | grep -q 'libgcrypt\|libgpg-error\|libnvrtc'; then
-            echo "libgcrypt or NVRTC is linked dynamically" >&2
+          if ldd gpg-fingerprint-filter-gpu | grep -q 'libgcrypt\|libgpg-error\|libnvrtc\|libcuda'; then
+            echo "libgcrypt or NVRTC is linked dynamically, or libcuda is linked" >&2
             exit 1
           fi
 

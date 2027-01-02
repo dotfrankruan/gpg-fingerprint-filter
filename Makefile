@@ -46,8 +46,9 @@ NVRTC_LIBS = -lnvrtc_static -lnvrtc-builtins_static -lnvptxcompiler_static
 else
 NVRTC_LIBS = -lnvrtc
 endif
-OBJS += gpu_backend_cuda.o key_test.o key_test_pattern.o
-LIBS += $(NVRTC_LIBS) -lcuda
+OBJS += gpu_backend_cuda.o key_test.o key_test_pattern.o cuda_driver.o
+# libcuda.so.1 (NVIDIA driver) is loaded at run time (cuda_driver.cpp).
+LIBS += $(NVRTC_LIBS) -ldl
 LINK = $(NVCC) $(NVCCFLAGS)
 endif
 
@@ -68,7 +69,7 @@ LIBS += -ldl
 GLSLANG ?= glslangValidator
 endif
 
-CUDA_HEADERS = key_test.hpp gpu_backend.hpp backends.hpp cuda_kernel_source.hpp error_check.hpp
+CUDA_HEADERS = key_test.hpp gpu_backend.hpp backends.hpp cuda_kernel_source.hpp error_check.hpp cuda_driver.hpp
 
 all: gpg-fingerprint-filter-gpu
 
@@ -117,6 +118,8 @@ key_test_pattern.o: key_test_pattern.cpp $(CUDA_HEADERS)
 	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
 key_test.o: key_test.cpp $(CUDA_HEADERS)
 	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
+cuda_driver.o: cuda_driver.cpp cuda_driver.hpp
+	$(NVCC) -c -o $@ $(NVCCFLAGS) $<
 
 cuda-benchmark: cuda_benchmark.cpp $(OBJS)
 	$(LINK) -o $@ $(INC) $^ $(LIBS)

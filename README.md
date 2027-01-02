@@ -204,7 +204,8 @@ where needed (VideoCore allows at most 256). The CPU backends ignore it.
 Releases contain three Linux builds per architecture (x86_64 and aarch64):
 
 - `gpg-fingerprint-filter-gpu-linux-<arch>`: all backends, with NVRTC built
-  in. It needs the NVIDIA driver to start.
+  in. It loads the NVIDIA driver only when the CUDA backend is used, so it
+  also runs on machines without one.
 - `...-shared-nvrtc`: the same, but it also needs `libnvrtc.so.12`.
 - `...-portable`: Vulkan, OpenCL and CPU only. It needs no NVIDIA software,
   so use this on a Raspberry Pi, or on AMD, Intel or Arm machines.
