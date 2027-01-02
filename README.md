@@ -41,13 +41,32 @@ The tagged Linux x86-64 build only needs an NVIDIA driver and glibc 2.38 or
 newer (for example Ubuntu 24.04). A driver for CUDA 12.9 (575 or newer) is
 the safe choice. On Turing to Blackwell GPUs the search kernel is compiled to
 native code for the installed GPU, so older CUDA 12 drivers may also work,
-but that has not been tested. NVRTC and libgcrypt 1.12 are built in, so neither the CUDA toolkit
-nor libgcrypt has to be installed, and the ML-KEM key types work:
+but that has not been tested. libgcrypt 1.12 is built in, so the ML-KEM
+key types work without installing libgcrypt.
+
+Releases contain two Linux builds:
+
+- `gpg-fingerprint-filter-gpu-linux-x86_64` has NVRTC built in, so it needs
+  no CUDA installation. It is about 110 MB because NVRTC itself is that large.
+- `gpg-fingerprint-filter-gpu-linux-x86_64-shared-nvrtc` is a few MB, but
+  needs the CUDA 12 NVRTC library (`libnvrtc.so.12`) installed, for example
+  from the `cuda-nvrtc-12-9` package.
 
 ```sh
 curl -fLO https://github.com/dotfrankruan/gpg-fingerprint-filter/releases/latest/download/gpg-fingerprint-filter-gpu-linux-x86_64
 chmod +x gpg-fingerprint-filter-gpu-linux-x86_64
 ./gpg-fingerprint-filter-gpu-linux-x86_64 --device-info
+```
+
+To check the GPU results against a CPU reference, and to benchmark, download
+`gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz` from the same
+release:
+
+```sh
+curl -fLO https://github.com/dotfrankruan/gpg-fingerprint-filter/releases/latest/download/gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz
+tar -xJf gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz
+./cuda-correctness-test
+./cuda-benchmark
 ```
 
 For a search, replace `--device-info` with a fingerprint pattern and output
@@ -151,8 +170,32 @@ $ ./gpg-fingerprint-filter-gpu --help
   -j, --gpg-thread <N>        Number of threads to generate keys [default: # of CPUs]
   -m, --batch-mode <Y/N>      Continue after a match is found [default: N]
       --device-info           Initialize the GPU backend and print the device
+      --benchmark [SECONDS]   Measure key generation and GPU speed for every algorithm
   -h, --help
 ```
+
+### Benchmark
+
+`--benchmark` measures every key algorithm, or only the one given with `-a`,
+using the same GPU backend and `-t`, `-w` and `-j` settings as a search:
+
+```sh
+./gpg-fingerprint-filter-gpu --benchmark            # 3 s per phase
+./gpg-fingerprint-filter-gpu --benchmark 10 -a mlkem768x25519-gnupg -w 256
+```
+
+For each algorithm it prints:
+
+- **keygen keys/s:** keys generated per second on the CPU by `-j` threads.
+- **GPU search keys/s and hashes/s:** how fast the GPU tests every candidate
+  timestamp of a pre-generated key. This includes the upload and readback.
+- **combined hashes/s:** the speed a real search reaches, which is whichever
+  of the two is slower. The last column says which one limits it. For RSA it
+  is usually key generation.
+
+During the run, the pattern is the full fingerprint of one key at a known
+timestamp. Every GPU result is checked against a CPU fingerprint, and a
+wrong result is reported as `GPU RESULT MISMATCH` (exit code 1).
 
 Use `./gpg-fingerprint-filter-gpu --help` to see platform-specific defaults.
 
