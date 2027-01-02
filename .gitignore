@@ -18,3 +18,8 @@ cuda-benchmark
 cuda-kernel-report
 build-cubin/
 ecc-keys-test
+backends.config
+opencl_search_kernel.inc
+vulkan_search.spv
+vulkan_search.spv.inc
+backend-correctness-test

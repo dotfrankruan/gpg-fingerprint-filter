@@ -1,6 +1,11 @@
-// GPU correctness test for the CUDA backend: runs the real backend on the
-// GPU and compares the reported match with the independent CPU reference
-// (libgcrypt hashes, std::regex patterns) in fingerprint_reference.hpp.
+// Correctness test for any search backend: runs the real backend on its
+// hardware and compares the reported match with the independent CPU
+// reference (libgcrypt hashes, std::regex patterns) in
+// fingerprint_reference.hpp.
+//
+//   backend-correctness-test [backend] [device]
+//
+// The backend defaults to DEFAULT_BACKEND ("auto" unless set at build time).
 //
 // Covers v4 and v5 fingerprints, real packets of every tested key type,
 // synthetic packets of 1 to 20 blocks, several block sizes, timestamps and
@@ -48,7 +53,11 @@ std::vector<u8> key_packet(const char *algorithm) {
 
 }  // namespace
 
-int main() {
+#ifndef DEFAULT_BACKEND
+#define DEFAULT_BACKEND "auto"
+#endif
+
+int main(int argc, char **argv) {
     if (gcry_check_version(GCRYPT_VERSION) == nullptr) {
         std::fprintf(stderr, "libgcrypt version mismatch\n");
         return 1;
@@ -57,6 +66,8 @@ int main() {
     gcry_control(GCRYCTL_INITIALIZATION_FINISHED, 0);
 
     try {
+        select_backend(argc > 1 ? argv[1] : DEFAULT_BACKEND, argc > 2 ? std::atoi(argv[2]) : 0);
+        std::printf("backend: %s\n", make_gpu_backend(1, 1, 1700000000u)->device_name().c_str());
         for (FingerprintKind kind: { FingerprintKind::V4, FingerprintKind::V5 }) {
             const bool v5 = kind == FingerprintKind::V5;
             const char *name = v5 ? "v5" : "v4";
@@ -94,6 +105,6 @@ int main() {
         return 1;
     }
 
-    std::printf("CUDA correctness: %d checks, %d failures\n", checks, failures);
+    std::printf("correctness: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

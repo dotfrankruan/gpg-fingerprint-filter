@@ -2,7 +2,10 @@
 
 Generate an OpenPGP key whose fingerprint matches a specific pattern.
 
-The project supports NVIDIA CUDA on Linux and Metal compute on Apple Silicon.
+It searches on NVIDIA GPUs (CUDA), Apple GPUs (Metal), any Vulkan or
+OpenCL device (AMD, Intel, Arm Mali, Qualcomm Adreno, Raspberry Pi VideoCore
+VI/VII, ...) or the CPU (scalar or SIMD). It runs on x86_64 and ARM64. See
+[Backends](#backends).
 
 ### Quick Start
 
@@ -169,10 +172,57 @@ $ ./gpg-fingerprint-filter-gpu --help
   -w, --thread-per-block <N>  GPU threads per block/threadgroup
   -j, --gpg-thread <N>        Number of threads to generate keys [default: # of CPUs]
   -m, --batch-mode <Y/N>      Continue after a match is found [default: N]
-      --device-info           Initialize the GPU backend and print the device
+      --backend <NAME>        Search backend [default: auto]; see --list-backends
+      --device <N>            Device index within the backend [default: 0]
+      --list-backends         List the backends in this build and their devices
+      --device-info           Initialize the backend and print the selected device
       --benchmark [SECONDS]   Measure key generation and GPU speed for every algorithm
   -h, --help
 ```
+
+### Backends
+
+| Backend | Hardware | Notes |
+|---|---|---|
+| `cuda` | NVIDIA GPUs (Turing and newer) | Linux x86_64 and aarch64 |
+| `metal` | Apple GPUs | macOS |
+| `vulkan` | Any Vulkan 1.1 GPU: AMD, Intel, NVIDIA, Arm Mali, Adreno, Raspberry Pi 4/5 (VideoCore VI/VII via Mesa v3dv) | loads `libvulkan.so.1` at run time |
+| `opencl` | Any OpenCL 1.2 device | loads `libOpenCL.so.1` at run time |
+| `cpu-simd` (or `cpu`) | All CPU cores, widest vector unit: AVX-512, AVX2 or SSE2 on x86_64, NEON on ARM64 | always included |
+| `cpu-scalar` | All CPU cores, one candidate at a time | always included |
+
+`--backend auto`, the default, uses the first backend in this order that
+initializes: CUDA, Metal, Vulkan, OpenCL, then the CPU. In auto mode, Vulkan
+and OpenCL skip devices that only emulate a GPU on the CPU (lavapipe, PoCL),
+because `cpu-simd` is faster. Use `--backend vulkan` or `--backend opencl` to
+use those devices anyway. `--list-backends` shows what is available and the
+device numbers for `--device`.
+
+`-w` is the workgroup size for GPU backends, reduced to the device limit
+where needed (VideoCore allows at most 256). The CPU backends ignore it.
+
+Releases contain three Linux builds per architecture (x86_64 and aarch64):
+
+- `gpg-fingerprint-filter-gpu-linux-<arch>`: all backends, with NVRTC built
+  in. It needs the NVIDIA driver to start.
+- `...-shared-nvrtc`: the same, but it also needs `libnvrtc.so.12`.
+- `...-portable`: Vulkan, OpenCL and CPU only. It needs no NVIDIA software,
+  so use this on a Raspberry Pi, or on AMD, Intel or Arm machines.
+
+To build with a different set of backends, pass `BACKENDS`:
+
+```sh
+make BACKENDS="vulkan opencl cpu"          # e.g. on a Raspberry Pi
+make BACKENDS="cuda vulkan opencl cpu"     # what the Linux release uses
+```
+
+Vulkan needs the Vulkan headers and `glslangValidator` to build (Debian and
+Ubuntu: `libvulkan-dev glslang-tools`). OpenCL needs nothing extra to build.
+At run time, install a driver: `mesa-vulkan-drivers` (which includes v3dv
+for the Raspberry Pi, RADV and ANV), or your vendor's OpenCL ICD.
+
+`make cpu-test` checks the CPU backends against a CPU reference.
+`./backend-correctness-test <backend> [device]` does the same for any backend.
 
 ### Benchmark
 

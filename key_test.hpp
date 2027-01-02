@@ -58,7 +58,7 @@ private:
 
 public:
     CudaManager(int n_block, int thread_per_block, unsigned long base_time,
-                FingerprintKind kind);
+                FingerprintKind kind, int device = 0);
 
     CudaManager(const CudaManager&) = delete;
     CudaManager& operator= (const CudaManager&) = delete;

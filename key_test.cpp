@@ -11,14 +11,19 @@ const char *cuGetErrorName_wrapper(CUresult err) {
 }
 
 CudaManager::CudaManager(int n_block, int thread_per_block, unsigned long base_time,
-                         FingerprintKind kind):
+                         FingerprintKind kind, int device):
         n_block_(n_block), thread_per_block_(thread_per_block), base_time_(base_time),
         kind_(kind) {
     if (n_block <= 0 || thread_per_block <= 0)
         throw std::runtime_error("CUDA launch dimensions must be positive");
 
     CU_CALL(cuInit, 0);
-    CU_CALL(cuDeviceGet, &cu_device, 0);
+    int n_devices = 0;
+    CU_CALL(cuDeviceGetCount, &n_devices);
+    if (device < 0 || device >= n_devices)
+        throw std::runtime_error("CUDA device " + std::to_string(device) + " does not exist (" +
+                                 std::to_string(n_devices) + " found)");
+    CU_CALL(cuDeviceGet, &cu_device, device);
     CU_CALL(cuDevicePrimaryCtxRetain, &cu_context, cu_device);
     CU_CALL(cuCtxSetCurrent, cu_context);
 

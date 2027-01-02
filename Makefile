@@ -1,57 +1,41 @@
 UNAME_S := $(shell uname -s)
+ARCH ?= $(shell uname -m)
 .DEFAULT_GOAL := all
+
+# Backends compiled into the program (see README, "Backends"):
+#   cuda    NVIDIA GPUs (needs the CUDA toolkit to build)
+#   metal   Apple GPUs (macOS only)
+#   opencl  any OpenCL 1.2 device; libOpenCL is loaded at run time
+#   vulkan  any Vulkan 1.1 compute device (incl. Raspberry Pi VideoCore VI/VII);
+#           libvulkan is loaded at run time; building needs glslangValidator
+#   cpu     CPU scalar and SIMD (always included)
+ifeq ($(UNAME_S),Darwin)
+BACKENDS ?= metal cpu
+CXX = clang++
+else
+BACKENDS ?= cuda cpu
+endif
 
 COMMON_FLAGS = -O3 -std=c++14
 WARNING_FLAGS = -Wall -Wextra
+CXXFLAGS = $(COMMON_FLAGS) $(WARNING_FLAGS) -pthread
 INC = $(shell pkg-config --cflags libgcrypt)
 GCRYPT_LIBS = $(shell pkg-config --libs libgcrypt)
 
-ifeq ($(UNAME_S),Darwin)
-CXX = clang++
-CXXFLAGS = $(COMMON_FLAGS) $(WARNING_FLAGS) -fobjc-arc
-LIBS = $(GCRYPT_LIBS) -framework Foundation -framework Metal
-OBJS = gpu_backend_metal.o gpg_helper.o benchmark.o ecc_keys.o key_secret_stream.o
-METAL = xcrun -sdk macosx metal
-METALLIB = xcrun -sdk macosx metallib
+has = $(filter $(1),$(BACKENDS))
 
-fingerprint_metal.air: fingerprint_metal.metal
-	$(METAL) -c -o $@ $<
+OBJS = gpg_helper.o benchmark.o ecc_keys.o key_secret_stream.o backend_registry.o \
+       cuda_kernel_source.o gpu_backend_cpu.o cpu_search_scalar.o cpu_search_simd.o
+LIBS = $(GCRYPT_LIBS) -lpthread
+BACKEND_DEFS = $(foreach b,$(BACKENDS),-DFPR_HAVE_$(shell echo $(b) | tr a-z A-Z))
 
-fingerprint_metal.metallib: fingerprint_metal.air
-	$(METALLIB) -o $@ $<
+ifneq ($(filter x86_64 amd64,$(ARCH)),)
+OBJS += cpu_search_avx2.o cpu_search_avx512.o
+endif
 
-gpu_backend_metal.o: gpu_backend_metal.mm gpu_backend.hpp hash_schedule.hpp
-	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
+LINK = $(CXX) $(CXXFLAGS)
 
-gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
-	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
-
-benchmark.o: benchmark.cpp benchmark.hpp gpg_helper.hpp gpu_backend.hpp
-	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
-
-ecc_keys.o: ecc_keys.cpp ecc_keys.hpp key_secret_stream.hpp
-	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
-
-key_secret_stream.o: key_secret_stream.cpp key_secret_stream.hpp
-	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
-
-KEYGEN_TEST_CXX = $(CXX) $(CXXFLAGS)
-
-gpg-fingerprint-filter-gpu: main.cpp $(OBJS) fingerprint_metal.metallib
-	$(CXX) -o $@ $(CXXFLAGS) $(INC) main.cpp $(OBJS) $(LIBS)
-
-metal-correctness-test: metal_correctness_test.cpp gpu_backend_metal.o fingerprint_metal.metallib
-	$(CXX) -o $@ $(CXXFLAGS) $(INC) metal_correctness_test.cpp gpu_backend_metal.o $(LIBS)
-
-metal-benchmark: metal_benchmark.cpp gpu_backend_metal.o fingerprint_metal.metallib
-	$(CXX) -o $@ $(CXXFLAGS) $(INC) metal_benchmark.cpp gpu_backend_metal.o $(LIBS)
-
-test: all metal-correctness-test
-	./metal-correctness-test
-
-benchmark: all metal-benchmark
-	./metal-benchmark
-else
+ifneq ($(call has,cuda),)
 NVCC = nvcc
 NVCCFLAGS = $(COMMON_FLAGS) --compiler-options -Wall,-Wextra
 # `make STATIC_NVRTC=1` links NVRTC statically (CUDA 12 static libraries), so
@@ -62,83 +46,169 @@ NVRTC_LIBS = -lnvrtc_static -lnvrtc-builtins_static -lnvptxcompiler_static
 else
 NVRTC_LIBS = -lnvrtc
 endif
-LIBS = $(GCRYPT_LIBS) $(NVRTC_LIBS) -lcuda
-OBJS = gpu_backend_cuda.o key_test.o key_test_pattern.o cuda_kernel_source.o gpg_helper.o benchmark.o ecc_keys.o key_secret_stream.o
-CUDA_HEADERS = key_test.hpp gpu_backend.hpp cuda_kernel_source.hpp error_check.hpp
-
-gpu_backend_cuda.o: gpu_backend_cuda.cpp $(CUDA_HEADERS)
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
-
-key_test_pattern.o: key_test_pattern.cpp $(CUDA_HEADERS)
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
-
-key_test.o: key_test.cpp $(CUDA_HEADERS)
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
-
-cuda_kernel_source.o: cuda_kernel_source.cpp cuda_kernel_source.hpp cuda_search_kernel.inc hash_schedule.hpp gpu_backend.hpp
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
-
-gpg_helper.o: gpg_helper.cpp gpg_helper.hpp
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
-
-benchmark.o: benchmark.cpp benchmark.hpp gpg_helper.hpp gpu_backend.hpp
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
-
-ecc_keys.o: ecc_keys.cpp ecc_keys.hpp key_secret_stream.hpp
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
-
-key_secret_stream.o: key_secret_stream.cpp key_secret_stream.hpp
-	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
-
-KEYGEN_TEST_CXX = $(NVCC) $(NVCCFLAGS)
-
-gpg-fingerprint-filter-gpu: main.cpp $(OBJS)
-	$(NVCC) -o $@ $(NVCCFLAGS) $(INC) $^ $(LIBS)
-
-# GPU tests and benchmark; they need an NVIDIA GPU to run.
-cuda-correctness-test: tests/cuda_correctness_test.cpp $(OBJS)
-	$(NVCC) -o $@ $(NVCCFLAGS) $(INC) -Itests -I. $^ $(LIBS)
-
-cuda-benchmark: cuda_benchmark.cpp $(OBJS)
-	$(NVCC) -o $@ $(NVCCFLAGS) $(INC) $^ $(LIBS)
-
-# NVRTC resource usage of the search kernel per GPU architecture (no GPU).
-cuda-kernel-report: tools/cuda_kernel_report.cpp cuda_kernel_source.o
-	$(NVCC) -o $@ $(NVCCFLAGS) -I. $^ $(NVRTC_LIBS)
-
-# Runs the search kernel as plain C++ against a CPU reference (no GPU).
-host-test: cuda_search_kernel.inc
-	CXX="$(CXX)" INC="$(INC)" GCRYPT_LIBS="$(GCRYPT_LIBS)" tests/run_cuda_host_tests.sh build-host-tests
-
-test: host-test cuda-correctness-test
-	./cuda-correctness-test
-
-benchmark: cuda-benchmark
-	./cuda-benchmark
-
-# Compiles a pattern-check style kernel with NVRTC. Needs no GPU or driver,
-# so it checks the NVRTC linkage on build machines.
-nvrtc-smoke-test: nvrtc_smoke_test.cpp
-	$(NVCC) -o $@ $(NVCCFLAGS) $< $(NVRTC_LIBS)
+OBJS += gpu_backend_cuda.o key_test.o key_test_pattern.o
+LIBS += $(NVRTC_LIBS) -lcuda
+LINK = $(NVCC) $(NVCCFLAGS)
 endif
 
-.PHONY: all benchmark clean test host-test keygen-test
+ifneq ($(call has,metal),)
+OBJS += gpu_backend_metal.o
+LIBS += -framework Foundation -framework Metal
+METAL_OUTPUTS = fingerprint_metal.metallib
+endif
 
-# ECC key pairs from KeySecretStream secrets vs. libgcrypt's own key
-# generation (no GPU).
-ecc-keys-test: tests/ecc_keys_test.cpp ecc_keys.o key_secret_stream.o
-	$(KEYGEN_TEST_CXX) -o $@ $(INC) -I. $^ $(GCRYPT_LIBS)
+ifneq ($(call has,opencl),)
+OBJS += gpu_backend_opencl.o
+LIBS += -ldl
+endif
 
-keygen-test: ecc-keys-test
-	./ecc-keys-test
+ifneq ($(call has,vulkan),)
+OBJS += gpu_backend_vulkan.o
+LIBS += -ldl
+GLSLANG ?= glslangValidator
+endif
+
+CUDA_HEADERS = key_test.hpp gpu_backend.hpp backends.hpp cuda_kernel_source.hpp error_check.hpp
+
+all: gpg-fingerprint-filter-gpu
+
+gpg-fingerprint-filter-gpu: main.cpp $(OBJS) $(METAL_OUTPUTS)
+	$(LINK) -o $@ $(INC) main.cpp $(OBJS) $(LIBS)
+
+# ---- shared objects ----
+
+%.o: %.cpp
+	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
+
+# Rebuilt whenever BACKENDS changes (backends.config records the last set).
+backends.config: FORCE
+	@echo '$(BACKEND_DEFS)' | cmp -s - $@ || echo '$(BACKEND_DEFS)' > $@
+backend_registry.o: backend_registry.cpp backends.hpp gpu_backend.hpp backends.config
+	$(CXX) -c -o $@ $(CXXFLAGS) $(BACKEND_DEFS) $<
+
+gpg_helper.o: gpg_helper.cpp gpg_helper.hpp ecc_keys.hpp key_secret_stream.hpp
+benchmark.o: benchmark.cpp benchmark.hpp gpg_helper.hpp gpu_backend.hpp
+ecc_keys.o: ecc_keys.cpp ecc_keys.hpp key_secret_stream.hpp
+key_secret_stream.o: key_secret_stream.cpp key_secret_stream.hpp
+cuda_kernel_source.o: cuda_kernel_source.cpp cuda_kernel_source.hpp cuda_search_kernel.inc hash_schedule.hpp gpu_backend.hpp
+gpu_backend_cpu.o: gpu_backend_cpu.cpp cpu_search.hpp backends.hpp cuda_kernel_source.hpp
+
+# CPU search, one object per instruction set. Only the AVX objects get AVX
+# flags; the right one is chosen at run time.
+CPU_SEARCH_DEPS = cpu_search_impl.hpp cpu_search.hpp
+cpu_search_scalar.o: cpu_search_scalar.cpp $(CPU_SEARCH_DEPS)
+	$(CXX) -c -o $@ $(CXXFLAGS) $<
+cpu_search_simd.o: cpu_search_simd.cpp $(CPU_SEARCH_DEPS)
+	$(CXX) -c -o $@ $(CXXFLAGS) -Wno-psabi $<
+cpu_search_avx2.o: cpu_search_avx2.cpp $(CPU_SEARCH_DEPS)
+	$(CXX) -c -o $@ $(CXXFLAGS) -mavx2 -Wno-psabi $<
+cpu_search_avx512.o: cpu_search_avx512.cpp $(CPU_SEARCH_DEPS)
+	$(CXX) -c -o $@ $(CXXFLAGS) -mavx512f -mavx512vl -Wno-psabi $<
 
 # The CUDA kernel source, embedded into the program as a string literal.
 cuda_search_kernel.inc: cuda_search_kernel.cuh
 	{ printf 'R"FPR_CUDA_SRC('; cat $<; printf ')FPR_CUDA_SRC"\n'; } > $@
 
-all: gpg-fingerprint-filter-gpu
+# ---- CUDA ----
+
+gpu_backend_cuda.o: gpu_backend_cuda.cpp $(CUDA_HEADERS)
+	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
+key_test_pattern.o: key_test_pattern.cpp $(CUDA_HEADERS)
+	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
+key_test.o: key_test.cpp $(CUDA_HEADERS)
+	$(NVCC) -c -o $@ $(NVCCFLAGS) $(INC) $<
+
+cuda-benchmark: cuda_benchmark.cpp $(OBJS)
+	$(LINK) -o $@ $(INC) $^ $(LIBS)
+
+# NVRTC resource usage of the search kernel per GPU architecture (no GPU).
+cuda-kernel-report: tools/cuda_kernel_report.cpp cuda_kernel_source.o
+	$(NVCC) -o $@ $(NVCCFLAGS) -I. $^ $(NVRTC_LIBS)
+
+# Compiles a pattern-check style kernel with NVRTC. Needs no GPU or driver,
+# so it checks the NVRTC linkage on build machines.
+nvrtc-smoke-test: nvrtc_smoke_test.cpp
+	$(NVCC) -o $@ $(NVCCFLAGS) $< $(NVRTC_LIBS)
+
+# Runs the CUDA search kernel as plain C++ against a CPU reference (no GPU).
+host-test: cuda_search_kernel.inc
+	CXX="$(CXX)" INC="$(INC)" GCRYPT_LIBS="$(GCRYPT_LIBS)" tests/run_cuda_host_tests.sh build-host-tests
+
+# ---- Metal ----
+
+fingerprint_metal.air: fingerprint_metal.metal
+	xcrun -sdk macosx metal -c -o $@ $<
+fingerprint_metal.metallib: fingerprint_metal.air
+	xcrun -sdk macosx metallib -o $@ $<
+gpu_backend_metal.o: gpu_backend_metal.mm gpu_backend.hpp backends.hpp hash_schedule.hpp
+	$(CXX) -c -o $@ $(CXXFLAGS) -fobjc-arc $(INC) $<
+metal-correctness-test: metal_correctness_test.cpp $(OBJS) $(METAL_OUTPUTS)
+	$(LINK) -o $@ $(INC) metal_correctness_test.cpp $(OBJS) $(LIBS)
+metal-benchmark: metal_benchmark.cpp $(OBJS) $(METAL_OUTPUTS)
+	$(LINK) -o $@ $(INC) metal_benchmark.cpp $(OBJS) $(LIBS)
+
+# ---- OpenCL ----
+
+gpu_backend_opencl.o: gpu_backend_opencl.cpp opencl_search_kernel.inc backends.hpp cuda_kernel_source.hpp
+	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
+opencl_search_kernel.inc: opencl_search_kernel.cl
+	{ printf 'R"FPR_CL_SRC('; cat $<; printf ')FPR_CL_SRC"\n'; } > $@
+
+# ---- Vulkan ----
+
+gpu_backend_vulkan.o: gpu_backend_vulkan.cpp vulkan_search.spv.inc backends.hpp cuda_kernel_source.hpp
+	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
+vulkan_search.spv: vulkan_search.comp
+	$(GLSLANG) -V --target-env vulkan1.1 -o $@ $<
+vulkan_search.spv.inc: vulkan_search.spv
+	od -An -v -tx4 $< | sed 's/\([0-9a-f]\{8\}\)/0x\1,/g' > $@
+
+# ---- tests ----
+
+# Any backend on its hardware vs. the CPU reference (libgcrypt + std::regex).
+#   ./backend-correctness-test [backend] [device]
+backend-correctness-test: tests/backend_correctness_test.cpp $(OBJS) $(METAL_OUTPUTS)
+	$(LINK) -o $@ $(INC) -Itests -I. tests/backend_correctness_test.cpp $(OBJS) $(LIBS)
+
+# The same test, defaulting to the CUDA backend (shipped in releases).
+cuda-correctness-test: tests/backend_correctness_test.cpp $(OBJS)
+	$(LINK) -o $@ $(INC) -Itests -I. -DDEFAULT_BACKEND='"cuda"' tests/backend_correctness_test.cpp $(OBJS) $(LIBS)
+
+# ECC key pairs from KeySecretStream secrets vs. libgcrypt's own key
+# generation (no GPU).
+ecc-keys-test: tests/ecc_keys_test.cpp ecc_keys.o key_secret_stream.o
+	$(CXX) -o $@ $(CXXFLAGS) $(INC) -I. $^ $(GCRYPT_LIBS)
+
+keygen-test: ecc-keys-test
+	./ecc-keys-test
+
+# CPU backends vs. the reference; runs everywhere.
+cpu-test: backend-correctness-test
+	./backend-correctness-test cpu-scalar
+	./backend-correctness-test cpu-simd
+
+ifneq ($(call has,metal),)
+test: all metal-correctness-test backend-correctness-test
+	./metal-correctness-test
+	./backend-correctness-test metal
+benchmark: all metal-benchmark
+	./metal-benchmark
+else ifneq ($(call has,cuda),)
+test: host-test cuda-correctness-test
+	./cuda-correctness-test
+benchmark: cuda-benchmark
+	./cuda-benchmark
+else
+test: cpu-test
+benchmark: all
+	./gpg-fingerprint-filter-gpu --benchmark
+endif
+
+.PHONY: all benchmark clean test host-test keygen-test cpu-test FORCE
 
 clean:
-	$(RM) $(OBJS) gpg-fingerprint-filter-gpu metal-correctness-test metal-benchmark nvrtc-smoke-test fingerprint_metal.air fingerprint_metal.metallib
-	$(RM) cuda-correctness-test cuda-benchmark cuda-kernel-report cuda_search_kernel.inc ecc-keys-test
+	$(RM) *.o backends.config gpg-fingerprint-filter-gpu metal-correctness-test metal-benchmark nvrtc-smoke-test
+	$(RM) fingerprint_metal.air fingerprint_metal.metallib cuda_search_kernel.inc
+	$(RM) opencl_search_kernel.inc vulkan_search.spv vulkan_search.spv.inc
+	$(RM) cuda-correctness-test backend-correctness-test cuda-benchmark cuda-kernel-report ecc-keys-test
 	$(RM) -r build-host-tests

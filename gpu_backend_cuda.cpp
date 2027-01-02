@@ -1,11 +1,7 @@
-#include "gpu_backend.hpp"
+#include "backends.hpp"
 #include "key_test.hpp"
 
-std::unique_ptr<GpuBackend> make_gpu_backend(
-        int n_block,
-        int thread_per_block,
-        unsigned long base_time,
-        FingerprintKind kind) {
+std::unique_ptr<GpuBackend> make_cuda_backend(const BackendArgs &a) {
     return std::unique_ptr<GpuBackend>(
-        new CudaManager(n_block, thread_per_block, base_time, kind));
+        new CudaManager(a.n_block, a.thread_per_block, a.base_time, a.kind, a.device));
 }

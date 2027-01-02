@@ -72,7 +72,7 @@ int run_benchmark(const BenchmarkConfig &conf) {
         auto probe = make_gpu_backend(1, 1, base_time);
         device = probe->device_name();
     }
-    std::printf("GPU device: %s\n", device.c_str());
+    std::printf("Backend: %s\n", device.c_str());
     std::printf("Candidates per key: %.0f (-t %lu, -w %d), key threads: %lu, %.1f s per phase\n",
                 candidates, conf.time_offset, tpb, conf.gpg_thread, conf.seconds);
     std::printf("GPU results are checked against a CPU fingerprint during the run.\n\n");
@@ -149,7 +149,7 @@ int run_benchmark(const BenchmarkConfig &conf) {
                     packets[0].size(), format_rate(keygen_rate).c_str(),
                     format_rate(gpu_rate).c_str(), format_rate(gpu_rate * candidates).c_str(),
                     format_rate(combined * candidates).c_str(),
-                    keygen_rate < gpu_rate ? "key generation (CPU)" : "GPU");
+                    keygen_rate < gpu_rate ? "key generation (CPU)" : "search backend");
         std::fflush(stdout);
     }
 

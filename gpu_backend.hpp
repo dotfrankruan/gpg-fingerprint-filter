@@ -28,6 +28,15 @@ public:
     virtual std::string device_name() const = 0;
 };
 
+// Backend selection for make_gpu_backend(). NAME is "auto" (the first
+// compiled-in backend that initializes, GPUs before CPUs) or one of
+// compiled_backends(); DEVICE is an index among that backend's devices.
+void select_backend(const std::string &name, int device = 0);
+
+// Backend names compiled into this build, in "auto" order.
+std::vector<std::string> compiled_backends();
+
+// Creates the selected backend (see select_backend).
 std::unique_ptr<GpuBackend> make_gpu_backend(
     int n_block,
     int thread_per_block,
