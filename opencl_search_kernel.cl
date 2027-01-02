@@ -16,8 +16,7 @@ __kernel void fingerprint_search(__constant const u32 *key, u32 key_time0, u32 n
 
     u32 w[16];
     u32 h[STATE_WORDS];
-    for (int i = 0; i < 16; i++)
-        w[i] = key[i];
+    load_first_block(w, key);
     set_time(w, key_time0 - index);
     init_state(h);
     hash_first_block(w, h);
