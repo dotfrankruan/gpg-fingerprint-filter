@@ -44,6 +44,11 @@ jobs:
       - name: Run Metal correctness test
         run: make test
 
+      # End-to-end check of --benchmark on the runner's GPU: every result is
+      # compared with a CPU fingerprint, and a mismatch exits with 1.
+      - name: Benchmark smoke test
+        run: ./gpg-fingerprint-filter-gpu --benchmark 0.5 -t 262144 -j 3
+
       - name: Package Apple Silicon build
         run: |
           tar -czf gpg-fingerprint-filter-gpu-macos-arm64.tar.gz \
