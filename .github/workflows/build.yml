@@ -77,7 +77,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            bzip2 ca-certificates curl file make pkg-config
+            bzip2 ca-certificates curl file make pkg-config xz-utils
 
       # Ubuntu 24.04 ships libgcrypt 1.10, but the ML-KEM key types need
       # 1.12 or newer. Build libgpg-error and libgcrypt from the signed
@@ -165,12 +165,40 @@ jobs:
       - name: Inspect linked binary
         run: file gpg-fingerprint-filter-gpu
 
-      - name: Package Linux build
+      # Release copies are stripped of debug information (install -s).
+      - name: Package Linux build (static NVRTC)
         run: |
-          install -m 755 gpg-fingerprint-filter-gpu \
+          install -s -m 755 gpg-fingerprint-filter-gpu \
             gpg-fingerprint-filter-gpu-linux-x86_64
 
-      - name: Upload Linux build
+      # Second variant: same objects, relinked against the shared NVRTC.
+      # Much smaller, but needs libnvrtc.so.12 (CUDA 12 runtime) installed.
+      # libgcrypt stays static in both.
+      - name: Build Linux build (shared NVRTC)
+        env:
+          PKG_CONFIG_PATH: /opt/gcrypt/lib/pkgconfig
+        run: |
+          rm -f gpg-fingerprint-filter-gpu
+          make STATIC_NVRTC=0 \
+            GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)" \
+            gpg-fingerprint-filter-gpu
+
+      - name: Check the shared NVRTC build
+        run: |
+          ldd gpg-fingerprint-filter-gpu || true
+          if ! ldd gpg-fingerprint-filter-gpu | grep -q 'libnvrtc\.so\.12'; then
+            echo "expected libnvrtc.so.12 to be linked dynamically" >&2
+            exit 1
+          fi
+          if ldd gpg-fingerprint-filter-gpu | grep -q 'libgcrypt\|libgpg-error'; then
+            echo "libgcrypt is linked dynamically" >&2
+            exit 1
+          fi
+          install -s -m 755 gpg-fingerprint-filter-gpu \
+            gpg-fingerprint-filter-gpu-linux-x86_64-shared-nvrtc
+          ls -l gpg-fingerprint-filter-gpu-linux-x86_64*
+
+      - name: Upload Linux build (static NVRTC)
         uses: actions/upload-artifact@v4
         with:
           name: gpg-fingerprint-filter-gpu-linux-x86_64
@@ -178,15 +206,30 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # GPU test and benchmark programs, so they can be run on NVIDIA
-      # hardware without a CUDA toolkit. Not part of releases.
+      - name: Upload Linux build (shared NVRTC)
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpg-fingerprint-filter-gpu-linux-x86_64-shared-nvrtc
+          path: gpg-fingerprint-filter-gpu-linux-x86_64-shared-nvrtc
+          if-no-files-found: error
+          retention-days: 14
+
+      # GPU correctness test and benchmark (static NVRTC, stripped), so they
+      # can be run on NVIDIA hardware without a CUDA toolkit. Attached to
+      # releases as a compressed archive.
+      - name: Package CUDA test tools
+        run: |
+          mkdir -p cuda-tools
+          install -s -m 755 cuda-correctness-test cuda-benchmark cuda-tools/
+          tar -C cuda-tools -cJf gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz \
+            cuda-correctness-test cuda-benchmark
+          ls -l gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz
+
       - name: Upload CUDA test tools
         uses: actions/upload-artifact@v4
         with:
-          name: cuda-test-tools-linux-x86_64
-          path: |
-            cuda-correctness-test
-            cuda-benchmark
+          name: gpg-fingerprint-filter-cuda-tests-linux-x86_64
+          path: gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz
           if-no-files-found: error
           retention-days: 14
 
@@ -213,6 +256,8 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" \
             release-assets/gpg-fingerprint-filter-gpu-linux-x86_64 \
+            release-assets/gpg-fingerprint-filter-gpu-linux-x86_64-shared-nvrtc \
+            release-assets/gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz \
             release-assets/gpg-fingerprint-filter-gpu-macos-arm64.tar.gz \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \

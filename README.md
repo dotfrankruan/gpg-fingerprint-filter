@@ -41,13 +41,32 @@ The tagged Linux x86-64 build only needs an NVIDIA driver and glibc 2.38 or
 newer (for example Ubuntu 24.04). A driver for CUDA 12.9 (575 or newer) is
 the safe choice. On Turing to Blackwell GPUs the search kernel is compiled to
 native code for the installed GPU, so older CUDA 12 drivers may also work,
-but that has not been tested. NVRTC and libgcrypt 1.12 are built in, so neither the CUDA toolkit
-nor libgcrypt has to be installed, and the ML-KEM key types work:
+but that has not been tested. libgcrypt 1.12 is built in, so the ML-KEM
+key types work without installing libgcrypt.
+
+Releases contain two Linux builds:
+
+- `gpg-fingerprint-filter-gpu-linux-x86_64` has NVRTC built in, so it needs
+  no CUDA installation. It is about 110 MB because NVRTC itself is that large.
+- `gpg-fingerprint-filter-gpu-linux-x86_64-shared-nvrtc` is a few MB, but
+  needs the CUDA 12 NVRTC library (`libnvrtc.so.12`) installed, for example
+  from the `cuda-nvrtc-12-9` package.
 
 ```sh
 curl -fLO https://github.com/dotfrankruan/gpg-fingerprint-filter/releases/latest/download/gpg-fingerprint-filter-gpu-linux-x86_64
 chmod +x gpg-fingerprint-filter-gpu-linux-x86_64
 ./gpg-fingerprint-filter-gpu-linux-x86_64 --device-info
+```
+
+To check the GPU results against a CPU reference, and to benchmark, download
+`gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz` from the same
+release:
+
+```sh
+curl -fLO https://github.com/dotfrankruan/gpg-fingerprint-filter/releases/latest/download/gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz
+tar -xJf gpg-fingerprint-filter-cuda-tests-linux-x86_64.tar.xz
+./cuda-correctness-test
+./cuda-benchmark
 ```
 
 For a search, replace `--device-info` with a fingerprint pattern and output
