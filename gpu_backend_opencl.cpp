@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "cuda_kernel_source.hpp"
+#include "gpu_kernel_source.hpp"
 
 namespace {
 
@@ -221,13 +222,10 @@ public:
     }
 
     void load_patterns(const std::string &input) override {
-        static const char body[] =
+        static const char entry[] =
 #include "opencl_search_kernel.inc"
             ;
-        const bool v5 = kind_ == FingerprintKind::V5;
-        std::string src = std::string("#define FPR_SHA256 ") + (v5 ? "1" : "0") + "\n" +
-                          "#define FPR_MATCH(h) (" + cuda_pattern_expression(input, v5 ? 64 : 40) + ")\n" +
-                          body;
+        std::string src = assemble_kernel_source(entry, input, kind_);
         const char *p = src.c_str();
         cl_int err;
         program_ = cl_.CreateProgramWithSource(ctx_, 1, &p, nullptr, &err);

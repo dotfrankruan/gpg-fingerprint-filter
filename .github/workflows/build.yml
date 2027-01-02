@@ -50,6 +50,17 @@ jobs:
       - name: CPU backend tests
         run: make cpu-test
 
+      # Metal (this runner's paravirtual GPU) and OpenCL on macOS, against the
+      # CPU reference.
+      - name: Metal and OpenCL correctness tests
+        run: |
+          ./backend-correctness-test metal
+          if ./gpg-fingerprint-filter-gpu --backend opencl --device-info; then
+            ./backend-correctness-test opencl
+          else
+            echo "no OpenCL device on this runner; skipped"
+          fi
+
       # End-to-end check of --benchmark on the runner's GPU: every result is
       # compared with a CPU fingerprint, and a mismatch exits with 1.
       - name: Benchmark smoke test
@@ -58,7 +69,7 @@ jobs:
       - name: Package Apple Silicon build
         run: |
           tar -czf gpg-fingerprint-filter-gpu-macos-arm64.tar.gz \
-            gpg-fingerprint-filter-gpu fingerprint_metal.metallib
+            gpg-fingerprint-filter-gpu
 
       - name: Upload Apple Silicon build
         uses: actions/upload-artifact@v4

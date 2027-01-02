@@ -4,13 +4,13 @@ ARCH ?= $(shell uname -m)
 
 # Backends compiled into the program (see README, "Backends"):
 #   cuda    NVIDIA GPUs (needs the CUDA toolkit to build)
-#   metal   Apple GPUs (macOS only)
+#   metal   Apple GPUs (macOS only); the kernel is compiled by Metal at run time
 #   opencl  any OpenCL 1.2 device; libOpenCL is loaded at run time
 #   vulkan  any Vulkan 1.1 compute device (incl. Raspberry Pi VideoCore VI/VII);
 #           libvulkan is loaded at run time; building needs glslangValidator
 #   cpu     CPU scalar and SIMD (always included)
 ifeq ($(UNAME_S),Darwin)
-BACKENDS ?= metal cpu
+BACKENDS ?= metal opencl cpu
 CXX = clang++
 else
 BACKENDS ?= cuda cpu
@@ -25,7 +25,7 @@ GCRYPT_LIBS = $(shell pkg-config --libs libgcrypt)
 has = $(filter $(1),$(BACKENDS))
 
 OBJS = gpg_helper.o benchmark.o ecc_keys.o key_secret_stream.o backend_registry.o \
-       cuda_kernel_source.o gpu_backend_cpu.o cpu_search_scalar.o cpu_search_simd.o
+       cuda_kernel_source.o gpu_kernel_source.o gpu_backend_cpu.o cpu_search_scalar.o cpu_search_simd.o
 LIBS = $(GCRYPT_LIBS) -lpthread
 BACKEND_DEFS = $(foreach b,$(BACKENDS),-DFPR_HAVE_$(shell echo $(b) | tr a-z A-Z))
 
@@ -55,7 +55,6 @@ endif
 ifneq ($(call has,metal),)
 OBJS += gpu_backend_metal.o
 LIBS += -framework Foundation -framework Metal
-METAL_OUTPUTS = fingerprint_metal.metallib
 endif
 
 ifneq ($(call has,opencl),)
@@ -73,7 +72,7 @@ CUDA_HEADERS = key_test.hpp gpu_backend.hpp backends.hpp cuda_kernel_source.hpp 
 
 all: gpg-fingerprint-filter-gpu
 
-gpg-fingerprint-filter-gpu: main.cpp $(OBJS) $(METAL_OUTPUTS)
+gpg-fingerprint-filter-gpu: main.cpp $(OBJS)
 	$(LINK) -o $@ $(INC) main.cpp $(OBJS) $(LIBS)
 
 # ---- shared objects ----
@@ -93,6 +92,15 @@ ecc_keys.o: ecc_keys.cpp ecc_keys.hpp key_secret_stream.hpp
 key_secret_stream.o: key_secret_stream.cpp key_secret_stream.hpp
 cuda_kernel_source.o: cuda_kernel_source.cpp cuda_kernel_source.hpp cuda_search_kernel.inc hash_schedule.hpp gpu_backend.hpp
 gpu_backend_cpu.o: gpu_backend_cpu.cpp cpu_search.hpp backends.hpp cuda_kernel_source.hpp
+gpu_kernel_source.o: gpu_kernel_source.cpp gpu_kernel_source.hpp gpu_search_core.inc cuda_kernel_source.hpp
+
+# Kernel sources compiled by the drivers at run time, as string literals.
+%.inc: %.cl
+	{ printf 'R"FPR_SRC('; cat $<; printf ')FPR_SRC"\n'; } > $@
+%.inc: %.metal
+	{ printf 'R"FPR_SRC('; cat $<; printf ')FPR_SRC"\n'; } > $@
+gpu_search_core.inc: gpu_search_core.h
+	{ printf 'R"FPR_SRC('; cat $<; printf ')FPR_SRC"\n'; } > $@
 
 # CPU search, one object per instruction set. Only the AVX objects get AVX
 # flags; the right one is chosen at run time.
@@ -139,23 +147,17 @@ host-test: cuda_search_kernel.inc
 
 # ---- Metal ----
 
-fingerprint_metal.air: fingerprint_metal.metal
-	xcrun -sdk macosx metal -c -o $@ $<
-fingerprint_metal.metallib: fingerprint_metal.air
-	xcrun -sdk macosx metallib -o $@ $<
-gpu_backend_metal.o: gpu_backend_metal.mm gpu_backend.hpp backends.hpp hash_schedule.hpp
+gpu_backend_metal.o: gpu_backend_metal.mm metal_search_kernel.inc gpu_kernel_source.hpp backends.hpp cuda_kernel_source.hpp
 	$(CXX) -c -o $@ $(CXXFLAGS) -fobjc-arc $(INC) $<
-metal-correctness-test: metal_correctness_test.cpp $(OBJS) $(METAL_OUTPUTS)
+metal-correctness-test: metal_correctness_test.cpp $(OBJS)
 	$(LINK) -o $@ $(INC) metal_correctness_test.cpp $(OBJS) $(LIBS)
-metal-benchmark: metal_benchmark.cpp $(OBJS) $(METAL_OUTPUTS)
+metal-benchmark: metal_benchmark.cpp $(OBJS)
 	$(LINK) -o $@ $(INC) metal_benchmark.cpp $(OBJS) $(LIBS)
 
 # ---- OpenCL ----
 
-gpu_backend_opencl.o: gpu_backend_opencl.cpp opencl_search_kernel.inc backends.hpp cuda_kernel_source.hpp
+gpu_backend_opencl.o: gpu_backend_opencl.cpp opencl_search_kernel.inc gpu_kernel_source.hpp backends.hpp cuda_kernel_source.hpp
 	$(CXX) -c -o $@ $(CXXFLAGS) $(INC) $<
-opencl_search_kernel.inc: opencl_search_kernel.cl
-	{ printf 'R"FPR_CL_SRC('; cat $<; printf ')FPR_CL_SRC"\n'; } > $@
 
 # ---- Vulkan ----
 
@@ -170,7 +172,7 @@ vulkan_search.spv.inc: vulkan_search.spv
 
 # Any backend on its hardware vs. the CPU reference (libgcrypt + std::regex).
 #   ./backend-correctness-test [backend] [device]
-backend-correctness-test: tests/backend_correctness_test.cpp $(OBJS) $(METAL_OUTPUTS)
+backend-correctness-test: tests/backend_correctness_test.cpp $(OBJS)
 	$(LINK) -o $@ $(INC) -Itests -I. tests/backend_correctness_test.cpp $(OBJS) $(LIBS)
 
 # The same test, defaulting to the CUDA backend (shipped in releases).
@@ -211,7 +213,7 @@ endif
 
 clean:
 	$(RM) *.o backends.config gpg-fingerprint-filter-gpu metal-correctness-test metal-benchmark nvrtc-smoke-test
-	$(RM) fingerprint_metal.air fingerprint_metal.metallib cuda_search_kernel.inc
+	$(RM) cuda_search_kernel.inc gpu_search_core.inc metal_search_kernel.inc
 	$(RM) opencl_search_kernel.inc vulkan_search.spv vulkan_search.spv.inc
 	$(RM) cuda-correctness-test backend-correctness-test cuda-benchmark cuda-kernel-report ecc-keys-test
 	$(RM) -r build-host-tests
