@@ -18,6 +18,21 @@ typedef uint u32;
 
 #define FPR_NIB(h, d) (((h)[(d) >> 3] >> (28 - 4 * ((d) & 7))) & 0xFu)
 
+// Rounds are unrolled by the preprocessor instead of #pragma unroll, which
+// some compilers ignore (Metal's did). Every array index is then a constant,
+// so the message schedule w[] and the state stay in registers rather than
+// in per-thread memory. FPR_REPn(M, o) expands to M(o) M(o+1) ... M(o+n-1).
+#define FPR_REP4(M, o) M((o) + 0) M((o) + 1) M((o) + 2) M((o) + 3)
+#define FPR_REP16(M, o) FPR_REP4(M, o) FPR_REP4(M, (o) + 4) FPR_REP4(M, (o) + 8) FPR_REP4(M, (o) + 12)
+#define FPR_REP64(M) FPR_REP16(M, 0) FPR_REP16(M, 16) FPR_REP16(M, 32) FPR_REP16(M, 48)
+#define FPR_REP80(M) FPR_REP64(M) FPR_REP16(M, 64)
+
+// Block 0 from the key table.
+#define FPR_LOAD_W(i) w[(i)] = key[(i)];
+inline void load_first_block(FPR_THREAD u32 w[16], FPR_CONSTANT const u32 *key) {
+    FPR_REP16(FPR_LOAD_W, 0)
+}
+
 #if FPR_SHA256
 
 #define STATE_WORDS 8
@@ -39,29 +54,30 @@ FPR_CONSTANT u32 sha256_k[64] = {
     u32 t2 = (ROTR(a, 2) ^ ROTR(a, 13) ^ ROTR(a, 22)) + ((a & b) | (c & (a | b))); \
     h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2; } while (0)
 
+#define FPR_SHA256_FIRST(i) { \
+    u32 wi; \
+    if ((i) < 16) { \
+        wi = w[(i) & 15]; \
+    } else { \
+        u32 w15 = w[((i) - 15) & 15], w2 = w[((i) - 2) & 15]; \
+        wi = w[(i) & 15] + w[((i) - 7) & 15] + \
+             (ROTR(w15, 7) ^ ROTR(w15, 18) ^ (w15 >> 3)) + \
+             (ROTR(w2, 17) ^ ROTR(w2, 19) ^ (w2 >> 10)); \
+        w[(i) & 15] = wi; \
+    } \
+    SHA256_ROUND(wi + sha256_k[(i)]); }
+
+#define FPR_SHA256_SCHED(i) SHA256_ROUND(wk[(i)]);
+
 inline void hash_first_block(FPR_THREAD u32 w[16], FPR_THREAD u32 s[8]) {
     u32 a = s[0], b = s[1], c = s[2], d = s[3], e = s[4], f = s[5], g = s[6], h = s[7];
-#pragma unroll
-    for (int i = 0; i < 64; i++) {
-        u32 wi;
-        if (i < 16) {
-            wi = w[i];
-        } else {
-            u32 w15 = w[(i - 15) & 15], w2 = w[(i - 2) & 15];
-            wi = w[i & 15] = w[i & 15] + w[(i - 7) & 15] +
-                 (ROTR(w15, 7) ^ ROTR(w15, 18) ^ (w15 >> 3)) +
-                 (ROTR(w2, 17) ^ ROTR(w2, 19) ^ (w2 >> 10));
-        }
-        SHA256_ROUND(wi + sha256_k[i]);
-    }
+    FPR_REP64(FPR_SHA256_FIRST)
     s[0] += a; s[1] += b; s[2] += c; s[3] += d; s[4] += e; s[5] += f; s[6] += g; s[7] += h;
 }
 
 inline void hash_scheduled_block(FPR_CONSTANT const u32 *wk, FPR_THREAD u32 s[8]) {
     u32 a = s[0], b = s[1], c = s[2], d = s[3], e = s[4], f = s[5], g = s[6], h = s[7];
-#pragma unroll
-    for (int i = 0; i < 64; i++)
-        SHA256_ROUND(wk[i]);
+    FPR_REP64(FPR_SHA256_SCHED)
     s[0] += a; s[1] += b; s[2] += c; s[3] += d; s[4] += e; s[5] += f; s[6] += g; s[7] += h;
 }
 
@@ -87,25 +103,27 @@ inline void set_time(FPR_THREAD u32 w[16], u32 t) {
     u32 t = ROTL(a, 5) + SHA1_F(i, b, c, d) + e + (wk); \
     e = d; d = c; c = ROTL(b, 30); b = a; a = t; } while (0)
 
+#define FPR_SHA1_FIRST(i) { \
+    u32 wi; \
+    if ((i) < 16) { \
+        wi = w[(i) & 15]; \
+    } else { \
+        wi = ROTL(w[((i) - 3) & 15] ^ w[((i) - 8) & 15] ^ w[((i) - 14) & 15] ^ w[(i) & 15], 1); \
+        w[(i) & 15] = wi; \
+    } \
+    SHA1_ROUND((i), wi + SHA1_K(i)); }
+
+#define FPR_SHA1_SCHED(i) SHA1_ROUND((i), wk[(i)]);
+
 inline void hash_first_block(FPR_THREAD u32 w[16], FPR_THREAD u32 s[5]) {
     u32 a = s[0], b = s[1], c = s[2], d = s[3], e = s[4];
-#pragma unroll
-    for (int i = 0; i < 80; i++) {
-        u32 wi;
-        if (i < 16)
-            wi = w[i];
-        else
-            wi = w[i & 15] = ROTL(w[(i - 3) & 15] ^ w[(i - 8) & 15] ^ w[(i - 14) & 15] ^ w[i & 15], 1);
-        SHA1_ROUND(i, wi + SHA1_K(i));
-    }
+    FPR_REP80(FPR_SHA1_FIRST)
     s[0] += a; s[1] += b; s[2] += c; s[3] += d; s[4] += e;
 }
 
 inline void hash_scheduled_block(FPR_CONSTANT const u32 *wk, FPR_THREAD u32 s[5]) {
     u32 a = s[0], b = s[1], c = s[2], d = s[3], e = s[4];
-#pragma unroll
-    for (int i = 0; i < 80; i++)
-        SHA1_ROUND(i, wk[i]);
+    FPR_REP80(FPR_SHA1_SCHED)
     s[0] += a; s[1] += b; s[2] += c; s[3] += d; s[4] += e;
 }
 

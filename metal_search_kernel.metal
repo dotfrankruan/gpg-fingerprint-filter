@@ -24,8 +24,7 @@ kernel void fingerprint_search(constant u32 *key [[buffer(0)]],
 
     u32 w[16];
     u32 h[STATE_WORDS];
-    for (int i = 0; i < 16; i++)
-        w[i] = key[i];
+    load_first_block(w, key);
     set_time(w, p.key_time0 - index);
     init_state(h);
     hash_first_block(w, h);
