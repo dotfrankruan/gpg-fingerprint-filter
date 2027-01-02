@@ -247,8 +247,10 @@ public:
         pipeline_ = [device_ newComputePipelineStateWithFunction:function error:&error];
         if (pipeline_ == nil)
             throw metal_error("failed to create Metal compute pipeline", error);
-        if (thread_per_group_ > [pipeline_ maxTotalThreadsPerThreadgroup])
-            throw std::runtime_error("threadgroup size exceeds the Metal device limit");
+        // Reduce the threadgroup to the pipeline's limit (like the Vulkan and
+        // OpenCL backends); the total number of candidates is unchanged.
+        thread_per_group_ = std::min<u32>(
+            thread_per_group_, static_cast<u32>([pipeline_ maxTotalThreadsPerThreadgroup]));
 
         result_buffer_ = [device_ newBufferWithLength:sizeof(u32)
                                               options:MTLResourceStorageModeShared];
