@@ -44,6 +44,9 @@ jobs:
       - name: Run Metal correctness test
         run: make test
 
+      - name: ECC key generation test
+        run: make keygen-test
+
       # End-to-end check of --benchmark on the runner's GPU: every result is
       # compared with a CPU fingerprint, and a mismatch exits with 1.
       - name: Benchmark smoke test
@@ -138,6 +141,12 @@ jobs:
         env:
           PKG_CONFIG_PATH: /opt/gcrypt/lib/pkgconfig
         run: make host-test GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)"
+
+      # ECC key pairs must be byte-identical to libgcrypt's own key generation.
+      - name: ECC key generation test
+        env:
+          PKG_CONFIG_PATH: /opt/gcrypt/lib/pkgconfig
+        run: make keygen-test GCRYPT_LIBS="$(pkg-config --static --libs libgcrypt)"
 
       # Compile the kernel with NVRTC for Turing to Blackwell (7 targets, 2
       # kernels each) and fail on any compile error, register spill or stack

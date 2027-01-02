@@ -243,6 +243,28 @@ Notes:
 - The key packet is about 1.2 KB, so each candidate hashes 20 blocks instead
   of the 5 SHA-1 blocks needed for RSA-2048. Expect a lower search speed.
 
+### Key Generation Speed
+
+Each key is tested at every timestamp in the `-t` range on the GPU, so a fast
+GPU needs many new keys per second. libgcrypt's strongest random level
+(`GCRY_VERY_STRONG_RANDOM`, the one it uses for long-term keys) collects new
+entropy for every byte under a global lock. That delivers only about 350
+secrets per second in total, however many `-j` threads ask.
+
+For the ECC key types (ed25519, cv25519, nistp256/384/521) and both ML-KEM
+types, each key thread therefore draws a 32-byte master secret at
+`GCRY_VERY_STRONG_RANDOM` for every 1,024 keys. It derives each key's secret
+from that master with the SP 800-108 counter-mode KDF using HMAC-SHA256
+(`key_secret_stream.cpp`). Every derived secret has the same 256-bit
+security as the master, the master is wiped when replaced, and libgcrypt
+still computes every public key. `make keygen-test` checks that the
+resulting key pairs are byte-identical to `gcry_pk_genkey` output.
+
+On an 8-core machine this raises key generation from about 330 to
+13,000–28,000 keys per second, depending on the curve. RSA keys still come
+from `gcry_pk_genkey`, where the prime search is the main cost. For RSA,
+a larger `-t` tests more timestamps per key.
+
 ### Import Key
 
 Import the generated private key:
